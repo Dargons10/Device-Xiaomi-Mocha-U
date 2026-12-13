@@ -1,0 +1,44 @@
+diff --git a/system/main/shim/activity_attribution.cc b/system/main/shim/activity_attribution.cc
+index 4695309b74..2baf0200ce 100644
+--- a/system/main/shim/activity_attribution.cc
++++ b/system/main/shim/activity_attribution.cc
+@@ -17,8 +17,11 @@
+ #define LOG_TAG "bt_shim_activity_attribution"
+ #include "activity_attribution.h"
+ 
++#include <base/logging.h>
++
+ #include "btif/include/btif_common.h"
+ #include "gd/btaa/activity_attribution.h"
++#include "gd/common/init_flags.h"
+ #include "helpers.h"
+ #include "main/shim/entry.h"
+ #include "types/raw_address.h"
+@@ -36,6 +39,13 @@ class ActivityAttributionInterfaceImpl
+   }
+ 
+   void Init() override {
++    // MOCHA-A13: BTAA module is not registered when btaa_hci is disabled
++    // (see stack.cc). Guard to avoid ModuleRegistry::Get abort.
++    if (!bluetooth::common::init_flags::btaa_hci_is_enabled()) {
++      LOG(WARNING) << __func__
++                   << ": BTAA disabled, skipping callback registration";
++      return;
++    }
+     bluetooth::shim::GetActivityAttribution()
+         ->RegisterActivityAttributionCallback(this);
+   }
+@@ -49,6 +59,13 @@ class ActivityAttributionInterfaceImpl
+   void NotifyActivityAttributionInfo(
+       int uid, const std::string& package_name,
+       const std::string& device_address) override {
++    // MOCHA-A13: BTAA module is not registered when btaa_hci is disabled
++    // (see stack.cc). Guard to avoid ModuleRegistry::Get abort (SIGABRT).
++    if (!bluetooth::common::init_flags::btaa_hci_is_enabled()) {
++      LOG(WARNING) << __func__
++                   << ": BTAA disabled, ignoring attribution info";
++      return;
++    }
+     bluetooth::shim::GetActivityAttribution()->NotifyActivityAttributionInfo(
+         uid, package_name, device_address);
+   }
