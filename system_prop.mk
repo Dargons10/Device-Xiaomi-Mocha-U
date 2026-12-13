@@ -31,6 +31,23 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.bt.bdaddr_path=/data/mocha_btmacaddr.txt
 
+# BT profiles.  On A13 the stack only starts a profile service when the matching
+# bluetooth.profile.*.enabled sysprop is true (BluetoothProperties.isProfileXxxEnabled,
+# default false).  Without them com.android.bluetooth boots with GattService only and
+# A2DP/HFP/HID never register, so an already-paired headset can never connect (the
+# "pairs but never connects / no A2DP audio" symptom).  mocha is a tablet, so the
+# source-side roles: A2DP Source (outgoing audio), AVRCP Target (the headset's buttons
+# drive mocha's player), HFP Audio Gateway (calls), HID Host (keyboard/mouse/gamepad).
+# LE Audio / BAP / COP profiles are deliberately left out: the BCM4350 on kernel 3.10
+# has no LE Audio support.  Contexts already exist in AOSP sepolicy
+# (bluetooth_config_prop, readable by every domain via get_prop(domain,
+# bluetooth_config_prop)), so no sepolicy change is needed.
+PRODUCT_PROPERTY_OVERRIDES += \
+    bluetooth.profile.a2dp.source.enabled=true \
+    bluetooth.profile.avrcp.target.enabled=true \
+    bluetooth.profile.hfp.ag.enabled=true \
+    bluetooth.profile.hid.host.enabled=true
+
 # Timezone (default; TimeZoneDetector auto-detect falls back to a wrong zone)
 PRODUCT_PROPERTY_OVERRIDES += \
     persist.sys.timezone=Europe/Madrid
