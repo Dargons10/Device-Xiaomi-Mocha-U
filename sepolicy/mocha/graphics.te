@@ -32,6 +32,14 @@ allow {
 
 # nvhost-vic/msenc/nvdec ya son video_device (entradas previas de este mismo
 # fichero file_contexts). Apps: el VIC lo abre HWUI; mediacodec/cámara: codecs.
+# + mediaswcodec (medido 12-13 12:47 reproduciendo un VID_*.3gp): el descodificador
+# AVC corre como comm "oid.avc.decoder" dentro de mediaswcodec y abre /dev/nvhost-vic
+# para el post-proceso/escalado del frame decodificado. Sin este permiso el denial era
+# { read write } sobre video_device y el vídeo se decodificaba (la posición del
+# reproductor llegaba a la duración) pero NO se pintaba en la Surface:
+#   E C2SoftAvcDec: graphic view map failed 14
+#   E C2AllocatorGralloc: failed transaction: lock(RGBA_8888)
+# hal_camera_default y mediacodec ya tenían el VIC; faltaba sólo mediaswcodec.
 allow {
         bootanim
         surfaceflinger
@@ -39,6 +47,7 @@ allow {
         hal_graphics_allocator_default
         hal_camera_default
         mediacodec
+        mediaswcodec
         appdomain
 } video_device:chr_file rw_file_perms;
 
@@ -72,6 +81,7 @@ allow {
         hal_camera_default
         hal_health_default
         mediacodec
+        mediaswcodec
         appdomain
 } sysfs:file r_file_perms;
 allow hal_health_default sysfs:dir r_dir_perms;
@@ -102,6 +112,7 @@ allow {
         platform_app
         priv_app
         system_server
+        mediaswcodec
 } vendor_default_prop:file r_file_perms;
 
 # composer: set de property (lo hace al arrancar el modo de display)
@@ -125,4 +136,8 @@ allow surfaceflinger system_data_file:file { append create getattr lock open rea
 # file_contexts de esta ronda; el denial era { read write } sobre
 # u:object_r:device porque el nodo no tenia etiqueta propia).
 allow hal_graphics_composer_default system_data_file:dir search;
-allow mediacodec tegra_avp_device:chr_file { open read write };
+# + ioctl: el decodificador HW AVC necesita ioctl del canal AVP
+# (/dev/tegra_avpchannel) para inicializarse; sin él el códec HW de vídeo no
+# arranca (denial medido 12-13 01:10, ioctlcmd=6e60). hal_camera_default ya lo
+# tenía sobre el mismo nodo (hal_camera_default.te:110).
+allow mediacodec tegra_avp_device:chr_file { open read write ioctl };
