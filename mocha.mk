@@ -20,6 +20,19 @@ LOCAL_PATH := device/xiaomi/mocha
 $(call inherit-product-if-exists, vendor/xiaomi/mocha/mocha-vendor.mk)
 $(call inherit-product-if-exists, vendor/xiaomi/mocha/consolemode-blobs.mk)
 
+# mocha (Tegra K1/GK20A): el stack EGL/GL privativo de NVIDIA (libglcore.so,
+# libEGL_tegra_impl.so, ...) también se carga en system_server (RenderThread,
+# GrallocUploadTh) y precisa memoria ejecutable para su JIT / caché de shaders.
+# En AOSP esto sólo se permite con este flag: system_server.te:1329 hace
+#   ifelse(target_requires_insecure_execmem_for_swiftshader,
+#          `allow system_server self:process execmem;',
+#          `neverallow system_server self:process execmem;')
+# Sin el flag rige el neverallow y se acumulan denials
+# "system_server self:process execmem" (34 en el barrido). A pesar del nombre,
+# el flag SOLO conmuta ese ifelse y NO instala swiftshader: 0 referencias a
+# swiftshader en los únicos device.mk que lo usan (cuttlefish, goldfish/fvp).
+PRODUCT_REQUIRES_INSECURE_EXECMEM_FOR_SWIFTSHADER := true
+
 # API
 PRODUCT_PACKAGES += $(PRODUCT_PACKAGES_SHIPPING_API_LEVEL_29)
 
