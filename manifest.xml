@@ -52,8 +52,9 @@
         </interface>
         <fqname>@1.3::ICryptoFactory/widevine</fqname>
         <fqname>@1.3::IDrmFactory/widevine</fqname>
-        <fqname>@1.4::ICryptoFactory/clearkey</fqname>
-        <fqname>@1.4::IDrmFactory/clearkey</fqname>
+        <!-- MOCHA-A14 (Fase 1): fuera las fqname @1.4 clearkey; el modulo
+             android.hardware.drm@1.4-service.clearkey no existe en A14 (auditoria
+             06 s4/s5). El CDM real es Widevine @1.3 (prebuilt de vendor/xiaomi/mocha). -->
     </hal>
     <hal format="hidl">
         <name>android.hardware.health</name>

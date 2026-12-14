@@ -150,10 +150,13 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
     SystemUI
 
 # DRM HAL
+# MOCHA-A14 (Fase 1): fuera android.hardware.drm@1.4-service.clearkey -- el modulo no
+# existe en A14 (auditoria 04 s6 / 06 s4). El CDM real es Widevine @1.3 (prebuilt en
+# vendor/xiaomi/mocha); sus fqname se mantienen y las clearkey salieron de manifest.xml.
+# drm@1.0-impl/service si existen en A14 y se conservan.
 PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
-    android.hardware.drm@1.0-service \
-    android.hardware.drm@1.4-service.clearkey
+    android.hardware.drm@1.0-service
    
 
 # fastbootd
@@ -166,6 +169,17 @@ PRODUCT_PACKAGES += \
 # formatea con mke2fs (TARGET_USES_MKE2FS := true en BoardConfig), no se necesita setup_fs.
 
 # FM
+# MOCHA-A14 (Fase 1): se MANTIENE el stack FM completo, a pesar de que la auditoria
+# (06 s6) recomendaria recortarlo. Motivo: brcm-uim-sysfs (mismo repo
+# hardware/broadcom/fm) instala y mantiene el line discipline del transporte COMPARTIDO
+# del combo BCM4350 (ttyTHS2 multiplexa HCI con FM/UIM); sin uim vivo el puerto de
+# Bluetooth no se abre (medido en A13, ver init.comms.rc y el parche del registry).
+# El repo fm se clono de LineageOS (rama lineage-18.1, la mas nueva; BASE del registry
+# = c7fa50b = HEAD) y el parche hardware/broadcom/fm/0001 aplica limpio (--check OK,
+# verificado 2026-12-13). La radio FM en si queda funcionalmente apagada
+# (V4L2_SNOOP_ENABLE=0 es politica aqui); si el usuario confirma que no la usa,
+# FMRadio/libfmjni/libfmradio.v4l2-fm podrian salir del producto -- brcm-uim-sysfs NO
+# debe salir nunca.
 PRODUCT_PACKAGES += \
     FMRadio \
     libfmjni \
@@ -224,8 +238,9 @@ PRODUCT_PACKAGES += \
     android.hardware.health@2.1-service
 
 # HIDL Manifest
-vintf_fragments += \
-    $(LOCAL_PATH)/manifest.xml:system/vendor/manifest.xml
+# MOCHA-A14 (Fase 1): fuera el bloque vintf_fragments -- muerto en A14 (Makefile:135
+# avisa al parsearlo; en 20.0 ya no lo consumia nadie). El canal real del manifest es
+# DEVICE_MANIFEST_FILE en BoardConfig.mk.
     
 # Key layouts
 PRODUCT_PACKAGES += \
@@ -418,16 +433,23 @@ PRODUCT_PACKAGES += \
 # tegra; si algun dia hace falta, habria que traerlo como modulo propio en el DT.
 
 # Trust HAL
-PRODUCT_PACKAGES += \
-    vendor.lineage.trust@1.0-service
+# MOCHA-A14 (Fase 1): fuera vendor.lineage.trust@1.0-service -- el modulo no existe en
+# A14, no se declara en manifest.xml (servicio sin declarador) y su politica
+# (sepolicy/lineage/vendor/hal_trust_default.te) esta inerte: ese directorio no esta en
+# BOARD_VENDOR_SEPOLICY_DIRS. Si algun dia hiciera falta, se portaria al DT.
 
 # Touch
 PRODUCT_PACKAGES += \
     vendor.lineage.touch@1.0-service.mocha
 
 # USB HAL
+# MOCHA-A14 (Fase 1): @1.0-service.basic -> @1.3-service.basic. El modulo 1.0-basic se
+# borro en A14; el sustituto vive en hardware/lineage/interfaces/usb/1.3-basic
+# (Android.bp:17, nombre verificado 2026-12-13) y trae su propio rc. mocha no declara
+# usb en manifest.xml: el servicio queda como binario huerfano, aceptable en modo
+# LEGACY (auditoria 06 s2).
 PRODUCT_PACKAGES += \
-    android.hardware.usb@1.0-service.basic
+    android.hardware.usb@1.3-service.basic
 
 # ==== MOCHA-A13: nota sobre adb por USB ==============================
 # El adbd de A12/A13 (packages/modules/adb/daemon/usb.cpp) SOLO sabe hablar con el
@@ -469,8 +491,12 @@ PRODUCT_COPY_FILES += \
     $(call inherit-product-if-exists, hardware/broadcom/wlan/bcmdhd/config/config-bcm.mk)
     $(call inherit-product-if-exists, hardware/broadcom/wlan/bcmdhd/firmware/bcm4354/device-bcm.mk)
 
+# MOCHA-A14 (Fase 1): fuera android.hardware.wifi@1.0-service -- el modulo no existe en
+# A14. TODO Fase 3.5: portar wifi/1.0-legacy de 20.0 (hardware/lineage/interfaces/wifi)
+# al DT como modulo propio android.hardware.wifi@1.0-service.mocha + entrada en
+# manifest.xml + sepolicy + rc (auditoria 06 s3 / 08 Fase 3.5). El resto (hostapd,
+# wpa_supplicant, conn_init) si existe en A14 y se queda.
 PRODUCT_PACKAGES += \
-    android.hardware.wifi@1.0-service \
     hostapd \
     conn_init \
     wpa_supplicant \
