@@ -36,6 +36,49 @@ PRODUCT_REQUIRES_INSECURE_EXECMEM_FOR_SWIFTSHADER := true
 # API
 PRODUCT_PACKAGES += $(PRODUCT_PACKAGES_SHIPPING_API_LEVEL_29)
 
+# MOCHA-A14 (Fase 5, entrada 40): paquetes legacy HIDL huérfanos tras la
+# refactor de A14. En A13 venían directo de base_system.mk:110
+# (hwservicemanager); en A14 viven solo en PRODUCT_PACKAGES_SHIPPING_API_
+# LEVEL_34 (base_system_ext.mk:28-30, handheld_system_ext.mk:34-36,
+# telephony_system_ext.mk:25-27) y android.hidl.memory@1.0-impl en
+# base_system.mk:350-351. Esas listas las consume generic_system.mk:112-115,
+# que nuestra cadena legacy NO alcanza: full_base.mk:56 -> generic_no_
+# telephony.mk -> handheld_{system,system_ext,vendor,product}.mk, y
+# generic_system.mk solo lo heredan aosp_*.mk / generic_system_*.mk. Aquí
+# únicamente se consumía _29 (:37; lista vendor de base_vendor.mk:92-95).
+# Evidencia en la imagen de la iteración 18: hwservicemanager (binario+rc) y
+# android.hidl.allocator@1.0-service nunca se compilaron (cero intermediates
+# de soong; regla de instalación installs-lineage_mocha.mk:105458 huérfana) y
+# el symlink de compatibilidad (base_system.mk:357-360) quedó colgando.
+# En el primer arranque eso impidió que hwservicemanager arrancase (early-
+# init hw/init.rc:384 'start hwservicemanager') y tumbar a
+# vendor.mocha.keymaster@4.1 (registerAsService -> -2147483648,
+# /data/tombstones/tombstone_00) y a keystore2 (TEE/HARDWARE_TYPE_
+# UNAVAILABLE, tombstone_01): boot colgado en el logo Mi. Se añaden
+# explícitos con el mismo criterio que android.hardware.media.omx@1.0-
+# service (:271, mismo orfaneo vía lista _33). Blast radius: solo este
+# producto legacy; ningún cambio de plataforma. El rc de hwservicemanager
+# usa /system/system_ext/bin/ y coincide con la ruta de instalación
+# (system_ext plegado a system/system_ext); el symlink de compatibilidad
+# pasa a resolver. La variante .vendor de memory@1.0-impl (base_vendor.mk:
+# 76-77) NO se añade: sin módulo .vendor definido en sus bp y sin cliente
+# vendor identificado en esta cadena.
+PRODUCT_PACKAGES += \
+    hwservicemanager \
+    android.hidl.allocator@1.0-service \
+    android.hidl.memory@1.0-impl
+
+# mocha (A13/A14) K-119: vndservicemanager — misma orfandad de empaquetado que
+# hwservicemanager (entrada 40). Vive en PRODUCT_PACKAGES_SHIPPING_API_LEVEL_29
+# (base_vendor.mk:92-95), lista que la cadena legacy de mocha NO alcanza (solo la
+# consumen generic_system.mk:113 / mainline_system.mk:113). Sin él, init fallaba
+# con 'service vndservicemanager not found' (init.rc:385), /dev/vndbinder se
+# quedaba sin context manager y el composer HIDL —que fuerza vndbinder— no se
+# registraba (pantalla negra). Su rc
+# (frameworks/native/cmds/servicemanager/vndservicemanager.rc) define
+# 'service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder'.
+PRODUCT_PACKAGES += vndservicemanager
+
 # Audio
 # mocha (A13): fuera `audio.a2dp.default`. En 20.0 ese modulo vive dentro del modulo mainline
 # de Bluetooth (packages/modules/Bluetooth/system/audio_a2dp_hw) y solo es apex_available, no
@@ -102,6 +145,14 @@ PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.1-service \
     libbt-vendor
 
+# MOCHA-R66 (28-dic 2026): precarga de la clave RSA PÚBLICA del host de desarrollo en
+# /system/etc, para que init la vuelque a /data/misc/adb/adb_keys (ver init.tn8.rc,
+# trigger on post-fs-data) y adbd confíe en este PC sin pedir el diálogo «¿Permitir
+# depuración USB?». La clave pública NO compromete la seguridad: es lo que el host
+# comparte abiertamente; el diálogo RSA solo guarda esta misma clave en el dispositivo.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/adb_keys_mocha:system/etc/adb_keys_mocha
+
 # Camera
 PRODUCT_PACKAGES += \
     android.hardware.camera.provider@2.4-impl \
@@ -131,6 +182,34 @@ PRODUCT_PACKAGES += \
 # LED de carga
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/initfiles/charger_led.sh:system/bin/charger_led.sh
+
+# MOCHA-A14 (Fase 5, entrada 47 — diagnóstico): script de captura del log del
+# kernel a /cache/screen_log.txt (servicio screen_log_capture en
+# initfiles/init.tn8_common.rc; reglas DT en sepolicy/mocha/screen_log.te).
+# Mismo mecanismo que bt_loader.sh (:122) / charger_led.sh.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/screen_log.sh:system/bin/screen_log.sh
+
+# MOCHA-A14 (K-110, entrada 64): script de IP estatica en rndis0 (canal adb
+# USB-Ethernet: adbd solo-TCP, f_fs 3.10 sin AIO). Servicio mocha_rndis_ip en
+# initfiles/init.tn8.usb.rc; reglas DT en sepolicy/mocha/rndis_ip.te +
+# file_contexts. Mismo mecanismo que screen_log.sh.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/mocha-rndis-ip.sh:system/bin/mocha-rndis-ip.sh
+
+# MOCHA-A14 (K137): captura del arbol de procesos + memoria durante el boot.
+# Forense K136 mostro thrashing (kswapd0 64%) y un 'sh' con ~500k faults.
+# Este script vuelca cada 2s a /cache/mem_capture.txt para identificar al
+# culpable. Servicio mocha_mem_capture en initfiles/init.tegra.rc.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/mocha-mem-capture.sh:system/bin/mocha-mem-capture.sh
+
+# MOCHA-A14 (K147): script post-mortem del boot — a T+75 s vuelca
+# logcat/dmesg/ps/props/sf.err a /data/local/tmp/mocha_diag/, legible desde
+# TWRP sin adb ni sudo. Servicio mocha_diag en initfiles/init.tegra.rc;
+# reglas en sepolicy/mocha/mocha_diag.te + file_contexts.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/mocha-diag.sh:system/bin/mocha-diag.sh
 
 # Comm Permissions
 PRODUCT_COPY_FILES += \
@@ -196,6 +275,8 @@ PRODUCT_PACKAGES += \
     android.hardware.graphics.allocator@2.0-impl \
     android.hardware.graphics.allocator@2.0-service \
     android.hardware.graphics.composer@2.1-service \
+    hwcomposer.tegra \
+    hwcgovernor.tegra \
     android.hardware.graphics.mapper@2.0-impl \
     android.hardware.renderscript@1.0-impl \
     libs \
@@ -204,13 +285,19 @@ PRODUCT_PACKAGES += \
     libmocha_omx \
     libnvomxadaptor_shim \
     # mocha_glprobe  # MOCHA-A13: sonda de diagnostica, solo bajo demanda (ver init.nvgpu_shims.rc)El unico allocator con servicio/manifest de este dispositivo es @2.0 (arriba y en
-# manifest.xml:67). libui prueba primero allocator 4.x y 3.x via IAllocator::getService(),
-# y hwservicemanager pierde ~1 s intentando arrancarlas como HAL lazy: ~2 s por cada
-# proceso que construye GraphicBufferAllocator. Ver el comentario en
-# frameworks/native/libs/ui/GraphicBufferAllocator.cpp (parche local).
+# manifest.xml:67). En A14 la cascada de versiones de libui se mudo de
+# GraphicBufferAllocator a GraphicBufferMapper (Gralloc5->4->3->2 via
+# getService()); cada HAL ausente hace que hwservicemanager pierda ~1 s
+# intentando arrancarlo como HAL lazy: ~3 s por cada proceso grafico. Ver el
+# comentario en frameworks/native/libs/ui/GraphicBufferMapper.cpp (parche local).
 # Debe coincidir con la unica version de mapper instalada (mapper@2.0-impl).
 PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.graphics.allocator.max_version=2
+
+# MOCHA-A14 (opción B / diagnóstico GPU): sonda EGL de la pila NVIDIA (Tegra K1/GK20A).
+# Se compila aquí y se lanza en post-fs-data (init.tegra.rc); vuelca
+# /data/local/tmp/glprobe.txt (fases 1-2: dlopen de blobs + símbolos + maps).
+PRODUCT_PACKAGES += mocha_glprobe
 
 #GO
 #$(call inherit-product, device/xiaomi/mocha/go_mocha.mk)
@@ -417,6 +504,13 @@ PRODUCT_COPY_FILES += \
 
 # Soong namespaces
 PRODUCT_SOONG_NAMESPACES += device/xiaomi/mocha
+# MOCHA-A14 (Fase 4): el namespace packages/apps/FMRadio/jni/fmr NO se lista
+# aquí a propósito. Su libfmjni (JNI genérica de AOSP) choca por nombre con
+# la libfmjni de Broadcom (hardware/broadcom/fm/libfmjni, módulo make) que es
+# la que empareja con FmNative (System.loadLibrary("fmjni"),
+# FmNative.java:24) — ver parche de registro patches/packages/apps/FMRadio/
+# y bitácora entrada 18. Exportarlo a kati (PRODUCT_SOONG_NAMESPACES)
+# provoca "MODULE.TARGET.SHARED_LIBRARIES.libfmjni already defined".
 
 # System properties
 -include $(LOCAL_PATH)/system_prop.mk
@@ -491,12 +585,20 @@ PRODUCT_COPY_FILES += \
     $(call inherit-product-if-exists, hardware/broadcom/wlan/bcmdhd/config/config-bcm.mk)
     $(call inherit-product-if-exists, hardware/broadcom/wlan/bcmdhd/firmware/bcm4354/device-bcm.mk)
 
-# MOCHA-A14 (Fase 1): fuera android.hardware.wifi@1.0-service -- el modulo no existe en
-# A14. TODO Fase 3.5: portar wifi/1.0-legacy de 20.0 (hardware/lineage/interfaces/wifi)
-# al DT como modulo propio android.hardware.wifi@1.0-service.mocha + entrada en
-# manifest.xml + sepolicy + rc (auditoria 06 s3 / 08 Fase 3.5). El resto (hostapd,
-# wpa_supplicant, conn_init) si existe en A14 y se queda.
+# MOCHA-A14 (Fase 1): fuera android.hardware.wifi@1.0-service -- el modulo no existia
+# en A14 (hardware/interfaces ya no trae default/). Fase 3.5 (2026-12-14): PORTADO
+# al DT en wifi-hal/ desde hardware/interfaces/wifi/1.6/default de 20.0 (la
+# evidencia muestra que A13 usaba ESE y no el 1.0-legacy de hardware/lineage --
+# ver cabecera de wifi-hal/Android.mk y bitacora Entrada 14). Se conserva el
+# nombre de modulo original (no .mocha) para que la etiqueta
+# hal_wifi_default_exec del file_contexts de plataforma
+# (system/sepolicy/vendor/file_contexts:128-129) siga emparejando; no hace
+# falta entrada en manifest.xml (fragmento VINTF via LOCAL_VINTF_FRAGMENTS,
+# mismo mecanismo que A13) ni sepolicy extra (misc_hal.te:7-8 ya trae las
+# reglas hal_wifi_default). hostapd/wpa_supplicant/conn_init siguen (existen
+# en A14).
 PRODUCT_PACKAGES += \
+    android.hardware.wifi@1.0-service \
     hostapd \
     conn_init \
     wpa_supplicant \
@@ -537,4 +639,13 @@ PRODUCT_PACKAGES := $(filter-out \
     libmocha_cpp_shim \
 , $(PRODUCT_PACKAGES))
 endif
+# ============================================================================
+
+# ==== MOCHA-K178: UI apps que faltaban en PRODUCT_PACKAGES ==================
+# SystemUI existe en frameworks/base/packages/SystemUI pero nunca se compilaba
+# porque solo estaba en PRODUCT_DEXPREOPT_SPEED_APPS, no en PRODUCT_PACKAGES.
+# Trebuchet (launcher de LineageOS) ya estaba en el árbol pero tampoco se compilaba.
+PRODUCT_PACKAGES += \
+    SystemUI \
+    Trebuchet
 # ============================================================================

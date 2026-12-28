@@ -107,6 +107,18 @@ NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
 SF_VSYNC_EVENT_PHASE_OFFSET_NS := 5000000
 VSYNC_EVENT_PHASE_OFFSET_NS := 7500000
 
+# HWC2 composer de fuente (device/xiaomi/mocha/hwc2, portado de lineageos-23-hwc2).
+# El blob mocha tiene NvDdkVicCreateSession que falla sobre el NvRm de este kernel;
+# HWC_TEGRA_NO_VIC hace que el composer omita el plane merger/capture de VIC y use
+# la ruta sin engine. Portado de la referencia A16 (BoardConfig TARGET_HWC_NO_VIC).
+TARGET_HWC_NO_VIC := true
+
+# [mocha 2026-12-24] Enable HWC2 trace so the per-frame composition -> window
+# descriptor -> TEGRA_DC_EXT_FLIP4 path can be observed (HWC_LOGD). Gated at
+# runtime by vendor.hwc.trace=1 in build.prop. Diagnostic aid for the black
+# screen bring-up.
+TARGET_HWC_TRACE := true
+
 # Gralloc
 #TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x2000U | 0x02000000U
 
@@ -152,7 +164,39 @@ EXTENDED_FONT_FOOTPRINT := true
 # la referencia no se devuelve y todo open de camara devuelve -EBUSY ('failed to map channel,
 # error: -16') -> 'initialize: -22' -> 'no se puede establecer conexion con la camara', y solo
 # lo limpiaba un reinicio.  El boton sysfs sigue disponible: /sys/kernel/mocha_k76b/enable.
-BOARD_KERNEL_CMDLINE := vpr_resize vmalloc=400M otg_wakelock.enabled=1 mocha_k76b=1
+# MOCHA-A14 (Fase 5, entrada 47 — consola de arranque en pantalla): console=tty0
+# + ignore_loglevel para volcar TODO el log del kernel en vídeo (fbcon, con
+# CONFIG_VT/FRAMEBUFFER_CONSOLE activados en tegra12_android_defconfig).
+# Fuente efectiva del cmdline: esto (tags de boot.img vía build/make/core/
+# Makefile:1342 --cmdline INTERNAL_KERNEL_CMDLINE) + parámetros que añade uboot;
+# el bootargs del DTS se mide que se descarta (en /proc/cmdline de TWRP: 
+# tegraid=40.1.1.0.0 y console=none, no "40.0.0.00.00"/"console=ttyS0" del dts).
+# Varios console= son compatibles: el kernel registra todos y todos reciben
+# printk. androidboot.hardware=tn8 medido en TWRP => init.tn8.rc sí se importa.
+# MOCHA-A14 (entrada 50): panic=5 -> reinicio automatico 5s tras cualquier panico de
+# kernel (kernel/panic.c:499 parsea el parametro; complementa CONFIG_PANIC_TIMEOUT=5
+# del defconfig; doble seguro medido en boot #7/#8: cuelgues de userspace sin panico).
+# MOCHA-A14 (entrada 60): fuera console=tty0 + ignore_loglevel a pedido del usuario
+# (logs en pantalla desactivados; eran diagnostico de la entrada 47). Canal de
+# telemetria INTACTO: /cache/boot_log.txt lo escribe el servicio 'logger' = logcat
+# userspace (init.tegra.rc:302), ajeno a la consola. panic=5 y params funcionales
+# (vpr_resize/vmalloc/otg_wakelock/mocha_k76b) se conservan.
+# MOCHA-A14 (entrada 90, Moway 2026-12-18): panic 5 -> 10 a pedido del usuario.
+# Se combina con el watchdog HW tegra-wdt (defconfig CONFIG_TEGRA_WATCHDOG=y :659,
+# feeder watchdogd init.tegra.rc:287 args 10 30 => timeout 40s) para auto-
+# recuperacion ante cuelgue/muerte de userspace sin boton fisico.
+# MOCHA-A14 (K155, 2026-12-21): SELinux PERMISSIVE via cmdline -- restaura el estado del A13.
+# EVIDENCIA MEDIDA: boot A13 (lineage-20.0/t.log 01-dic) tenia TODOS sus AVC permissive=1
+# (168 denials GPU/EGL incl. 114 chr_file nvmap/nvhost + find nvcpl, 0 enforcing) y ARRANCABA
+# (GPU/EGL funciono, boot completed 3,5 min). A14 (K151/K154) pone ENFORCING (permissive=0)
+# justo en surfaceflinger/bootanim (denied { find } nvcpl, service_manager) y flags_health_check
+# (denied { read } libnvomxadaptor.so/hwcomposer.tegra.so) => bloqueo GPU/EGL => 'no suitable
+# EGLConfig found' x59 + EGLContext/texture failures + SF crash-loop (makeImage null-deref).
+# init lo honra en system/core/init/selinux.cpp:98 (GetKernelCmdline "androidboot.selinux"
+# =="permissive" => SelinuxSetEnforcement permissive). El propio device-tree ya lo anticipa:
+# sepolicy/mocha/mocha_glprobe.te:15 'el sistema arranca con androidboot.selinux=permissive'.
+# Endurecer (allow rules) se hara CUANDO el sistema arranque (mismo plan que rndis_ip.te).
+BOARD_KERNEL_CMDLINE := vpr_resize vmalloc=400M otg_wakelock.enabled=1 mocha_k76b=1 panic=10 androidboot.selinux=permissive
 BOARD_KERNEL_BASE := 0x10000000
 BOARD_RAMDISK_OFFSET := 0x02000000
 BOARD_KERNEL_PAGESIZE := 2048
@@ -299,6 +343,13 @@ SELINUX_IGNORE_NEVERALLOWS := true
 # vendor_file y init los rechazaba bajo enforcing).
 # 2026-12-08 (noche, ronda F12): + bt_loader.te, conn_wifi.te, uim.te,
 # dns_masq.te, hal_bluetooth_extra.te (stack BT/comms + dnsmasq vía init).
+# MOCHA-A14 (Fase 3, doc 07 §2): en A14 el merge de file_contexts.bin es Soong
+# (system/sepolicy/Android.mk: device_fc_files += vendor_file_contexts), asi que
+# los file_contexts de estos directorios leaf SI llegan a la etiqueta de las
+# particiones (ya se había medido en A13 para vendor_file_contexts: ver
+# comentario 2026-10-29 de arriba). Las entradas de root_file_contexts (canal
+# LOCAL_FILE_CONTEXTS, retirado en A14) se migraron a sepolicy/mocha/file_contexts.
+# Verificar en el primer build: strings out/.../file_contexts.bin | grep -E "^/gl|bin/hw".
 BOARD_VENDOR_SEPOLICY_DIRS += \
     device/xiaomi/mocha/sepolicy/mocha \
     device/xiaomi/mocha/sepolicy/lineage-common \

@@ -1,14 +1,54 @@
 # VNDK
 # ro.product.first_api_level is set in vendor.prop (it is blacklisted from the
 # system build.prop, so it must live in the vendor build.prop to be seen at boot).
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.vndk.version=9
+#
+# MOCHA-A14 (Fase 5, entrada 43): ro.vndk.version=9 ELIMINADO (valor legacy
+# pre-Treble heredado del DT original; medido en build.prop:67 del sistema instalado).
+# En A14 ROMPE el arranque: linkerconfig (exec por init, builtins.cpp:1227-1249
+# GenerateLinkerConfiguration) lee ro.vndk.version vía fallback a property
+# (variables.cc:33-36 GetProperty) => IsVendorVndkVersionDefined()=true
+# (environment.cc:46) => entra al bloque VNDK de vendordefault.cc:55-59 => pero
+# variableloader.cc:83-88 busca /apex/com.android.vndk.v9, NO existe en A14 =>
+# return anticipado SIN setear SANITIZER_DEFAULT_VENDOR / VNDK_*_VENDOR =>
+# Var("SANITIZER_DEFAULT_VENDOR") sin default (vendordefault.cc:57) =>
+# CHECK(!"undefined var") abort (context.cc:101) => linkerconfig SIGABRT
+# (tombstone_00 medido 22:08:07, uptime 1s, pid 334) => la namespace default
+# nunca queda 'ready' (builtins.cpp:1240 SetDefaultMountNamespaceReady solo si
+# el exec tuvo éxito) => boot colgado en el logo Mi.
+# A13 (lineage-20.0) tenía la misma prop pero su linkerconfig tenía otra lógica
+# (vendordefault.cc:51, sin guard IsVendorVndkVersionDefined) y arrancó bien.
+# Este dispositivo es legacy SIN VNDK (BOARD_VNDK_VERSION vacío en BoardConfig),
+# la semántica correcta es "prop ausente". Sin consumidores de ro.vndk.version
+# en device/xiaomi/mocha ni vendor/xiaomi/mocha (grep medido); build/make solo
+# la escribe si BOARD/PLATFORM_VNDK_VERSION está definido (main.mk:231-233).
+# Blast radius: solo system build.prop de mocha. productdefault.cc queda guardado
+# por IsProductVndkVersionDefined() (ro.product.vndk.version ausente) y el resto
+# de Var() sin default está guardado por IsVndkAvailable()/guards VNDK (auditado).
+# PRODUCT_PROPERTY_OVERRIDES += \
+#     ro.vndk.version=9
 
 # ADB
+# MOCHA-A14 (K-110, entrada 64): persist.sys.usb.config pasa de mtp,adb a
+# rndis,adb -- canal de acceso USB-Ethernet: adbd es solo-TCP desde MOCHA-A13
+# (f_fs 3.10 sin AIO: io_submit -> EINVAL medido), de modo que el transporte
+# util por USB es rndis0 + TCP:5555 (IP estatica 192.168.99.2/24 via
+# mocha-rndis-ip.sh; host: 192.168.99.1/24 + adb connect 192.168.99.2:5555).
+# MOCHA-A14 (K-111, entrada 66): el alias "adb" (ffs) DESBALANCEA
+# disable_depth del gadget -- ffs_function_enable (android.c:259-268) llama
+# android_disable con el functionfs sin abrir (nuestro adbd solo-TCP nunca lo
+# abre) -> depth 1->2->3 -> android_enable nunca llega a usb_gadget_connect ->
+# el gadget NUNCA se conecta (deadlock medido en boots #16/#17: sin pullup(1),
+# sin rndis0, sin enumeracion). Intento K-111 de quitar ",adb" aqui: MEDIDO
+# INEFICAZ -- post_process_props.py:32-42 lo re-anade cuando ro.adb.secure=0
+# (build 20261216-075502: "# Value overridden by post_process_props.py.
+# Original value: rndis"). Fix final (K-111-bis, entrada 67): el bloque
+# rndis,adb de init.tn8.usb.rc escribe "functions rndis" fijo (sin alias ffs)
+# + start adbd (TCP:5555).
+# Se restaura mtp,adb cuando el sistema sea estable (cambio de una linea).
 PRODUCT_PROPERTY_OVERRIDES += \
   persist.service.adb.enable=1 \
   persist.service.debuggable=1 \
-  persist.sys.usb.config=mtp,adb \
+  persist.sys.usb.config=rndis,adb \
   persist.sys.root_access=2 \
   ro.secure=0 \
   ro.adb.secure=0 \
@@ -53,11 +93,18 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.sys.timezone=Europe/Madrid
 
 # Dalvik
+# NOTA MOCHA-A14 (K125): el JIT dual-view de ART (A14) exige memfd_create() (Linux >=3.17)
+# para la región privada de system_server; el kernel 3.10.108 de mocha no lo tiene. Arreglado
+# en la RAÍZ con fallback a ashmem en art/runtime/jit/jit_memory_region.cc (K125), por lo que
+# el JIT se deja ON (default AOSP dalvik.vm.usejit=true). NO fijar usejit=false aquí.
+# MOCHA-A14 (K136): heap reducido para aliviar la presión de memoria del boot (forense K135c:
+# thrashing, kswapd0 63%, system_server 3686 major faults). heapsize 512m->384m,
+# heapgrowthlimit 192m->160m, heaptargetutilization 0.75->0.6. Complementa el zram 768MB->1GB.
 PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.heapstartsize=16m \
-    dalvik.vm.heapgrowthlimit=192m \
-    dalvik.vm.heapsize=512m \
-    dalvik.vm.heaptargetutilization=0.75 \
+    dalvik.vm.heapgrowthlimit=160m \
+    dalvik.vm.heapsize=384m \
+    dalvik.vm.heaptargetutilization=0.6 \
     dalvik.vm.heapminfree=2m \
     dalvik.vm.heapmaxfree=8m
 
@@ -94,10 +141,55 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.hwui.use_buffer_age=false \
     debug.hwui.renderer=opengl \
     ro.surface_flinger.max_frame_buffer_acquired_buffers=2 \
-    debug.sf.disable_hwc=1 \
     ro.sf.use_hwc_vsync=0 \
-    persist.sf.force_gpu_composition=1 \
     debug.renderengine.backend=threaded
+
+# MOCHA GPU composition (adopted from the lineageos-23-hwc2 reference tree).
+# Device composition is unusable on this vendor stack: gralloc.nvgpu hands the
+# composer block-linear buffers whose NVIDIA modifier "kind" field is 0x00 while
+# hwcomposer.tegra (TegraLayoutFromModifier) demands 0xfe, so every plane rejects
+# every layer and present() fails with BadDisplay -> bright black screen. The
+# reference avoids device composition entirely by forcing SurfaceFlinger GPU
+# composition and repairing the Skia GL path that used to SIGBUS:
+#   - patches/external/skia/0001 binds AHardwareBuffer as GL_TEXTURE_2D (opt-in
+#     via debug.re.legacy_egl) so Ganesh can sample it with the 2015 Tegra EGL.
+#   - debug.re.texture_release=1 makes AutoBackendTexture delete paths safe
+#     (the CleanupManager::add UAF that made K150 disable this).
+#   - persist.sf.force_gpu_composition=true keeps SF off the device composer.
+PRODUCT_PROPERTY_OVERRIDES += \
+    persist.sf.force_gpu_composition=true \
+    debug.re.legacy_egl=1 \
+    debug.re.texture_release=1
+
+# MOCHA-A14 (K150): ANTES se fijaba aqui debug.sf.disable_hwc=1 y
+# persist.sf.force_gpu_composition=1, lo que obligaba a SurfaceFlinger a componer
+# TODAS las capas (incluido el bootanimation) por la ruta GL
+# SkiaRenderEngine::drawLayersInternal -> AutoBackendTexture::makeImage. Esa ruta
+# crashea con SIGBUS en CleanupManager::add (UAF del ABT con el stack EGL 2015 de
+# gk20a; ver k149-evidencia). El hwcomposer-2-1 SI corre (pid medido en props.txt
+# K149) y hwc_eventmon genera ioctls, asi que se re-habilita la composicion HWC y
+# se deja de forzar la composicion GPU: SF componera el bootanimation por HWC/CPU
+# y NO entrara en la ruta GL que muere. Objetivo: al menos bootanimation.
+# Evidencia: props.txt K149 debug.sf.disable_hwc=1, persist.sf.force_gpu_composition=1;
+# logcat K149 4x 'SurfaceFlinger died' con SIGBUS en AutoBackendTexture::makeImage.
+
+# MOCHA-A14 (K131): forense boot K130 (#30). queryHdrSupport() y queryWideColorGamutSupport()
+# de WindowManagerService se quedan >60s dentro de ISurfaceFlingerConfigs.getService() (JNI
+# FindClass) en displayReady; el Watchdog aborta system_server en bucle (6x SIGABRT 08:31-08:43)
+# y el boot no completa. Fijar estas props evita la llamada HIDL colgada (SurfaceFlingerProperties
+# devuelve valor y se omite el HIDL). mocha (panel 2015) no soporta HDR ni wide-color.
+# Evidencia: /cache/boot_log.txt K130 + ANR /data/anr/anr_2026-12-19-08-30-57-283 (stack main
+# thread en HwBinder.getService -> JHwRemoteBinder::NewObject -> JNI FindClass, state=S).
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.surface_flinger.has_HDR_display=false \
+    ro.surface_flinger.has_wide_color_display=false
+
+# Diagnóstico GPU (K-115): los blobs NVIDIA/Tegra escriben sus avisos de inicialización
+# (NvOsDebugPrintf) por stderr, que init manda a /dev/null. Con debug.sf.stderr=1 el parche
+# de main_surfaceflinger.cpp vuelca el stderr de SurfaceFlinger (incluida la traza EGL del
+# blob) a /data/misc/sf.err, legible desde TWRP montando UDA. Retirar cuando la GPU arranque.
+PRODUCT_PROPERTY_OVERRIDES += \
+    debug.sf.stderr=1
 
 # Legacy NVIDIA EGL stack: eglDestroyDisplay/eglReleaseThread crash on
 # shutdown paths (egl_display_t::initialize strstr). Skip the release thread.
