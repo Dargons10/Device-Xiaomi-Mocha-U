@@ -1,0 +1,53 @@
+# MOCHA-A14 (Fase 4, iteración 17): prefijo de partición en la file-list de
+# módulos kernel para dispositivos legacy SIN partición vendor.
+#
+# Medido: el macro build-image-kernel-modules-lineage instala los .ko en
+# $(KERNEL_MODULES_OUT) = $(TARGET_OUT_VENDOR) = system/vendor/lib/modules/
+# (kernel.mk:424, rama "no vendor image"), pero añade las entradas a
+# $(7) = file_list de la imagen SYSTEM (kernel.mk:430) como
+# "lib/modules/<x>.ko" SIN el prefijo del mount point $(3) ("vendor/").
+# build_image.py (--input-directory-filter-file) busca entonces
+# system/lib/modules/<x>.ko -> FileNotFoundError y system.img falla
+# (log build-21.0-20261214-1510.log:183, 7 .ko afectados).
+#
+# Fix: nueva variable KERNEL_MODULES_FILELIST_PREFIX, establecida a
+# "vendor/" SOLO en la rama sin partición vendor (la lista es la de la
+# imagen system y system/vendor vive dentro de ella). Las llamadas de
+# vendor_boot/recovery pasan $(7) vacío (kernel.mk:535,541) -> el bloque
+# de listado se omite; las ramas con imagen vendor real o dlkm no
+# establecen el prefijo -> entradas sin prefijo, correctas.
+# Blast radio: productos legacy sin imagen vendor en A14 (antes: build
+# roto en system.img; después: .ko en la imagen con ruta correcta).
+diff --git a/build/tasks/kernel.mk b/build/tasks/kernel.mk
+index 0c7e1c46..c4087917 100644
+--- a/build/tasks/kernel.mk
++++ b/build/tasks/kernel.mk
+@@ -384,13 +384,13 @@ define build-image-kernel-modules-lineage
+         fi; \
+     done
+     if [ ! -z "$(7)" ]; then \
+-        echo lib/modules$(6)/modules.alias >> "$(7)"; \
+-        echo lib/modules$(6)/modules.dep >> "$(7)"; \
+-        if [ ! -z "$(5)" ]; then echo lib/modules$(6)/modules.load >> "$(7)"; fi; \
+-        echo lib/modules$(6)/modules.softdep >> "$(7)"; \
++        echo $(KERNEL_MODULES_FILELIST_PREFIX)lib/modules$(6)/modules.alias >> "$(7)"; \
++        echo $(KERNEL_MODULES_FILELIST_PREFIX)lib/modules$(6)/modules.dep >> "$(7)"; \
++        if [ ! -z "$(5)" ]; then echo $(KERNEL_MODULES_FILELIST_PREFIX)lib/modules$(6)/modules.load >> "$(7)"; fi; \
++        echo $(KERNEL_MODULES_FILELIST_PREFIX)lib/modules$(6)/modules.softdep >> "$(7)"; \
+         for MODULE in $(1); do \
+             BASENAME=$$(basename $$MODULE); \
+-            echo lib/modules$(6)/"$$BASENAME" >> "$(7)"; \
++            echo $(KERNEL_MODULES_FILELIST_PREFIX)lib/modules$(6)/"$$BASENAME" >> "$(7)"; \
+         done; \
+         sort -u "$(7)" -o "$(7)"; \
+     fi;
+@@ -428,6 +428,9 @@ ifneq ($(BUILDING_VENDOR_IMAGE),)
+ KERNEL_MODULES_PARTITION_FILE_LIST := $(vendorimage_intermediates)/file_list.txt
+ else # No vendor partition
+ KERNEL_MODULES_PARTITION_FILE_LIST := $(systemimage_intermediates)/file_list.txt
++# MOCHA-A14: la lista pertenece a la imagen SYSTEM y vendor queda montado
++# dentro de ella (system/vendor); las entradas necesitan prefijo "vendor/".
++KERNEL_MODULES_FILELIST_PREFIX := vendor/
+ endif # BUILDING_VENDOR_IMAGE
+ $(INSTALLED_VENDORIMAGE_TARGET): $(TARGET_PREBUILT_INT_KERNEL)
+ endif

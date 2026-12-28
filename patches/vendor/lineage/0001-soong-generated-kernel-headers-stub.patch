@@ -1,8 +1,8 @@
 diff --git a/build/soong/Android.bp b/build/soong/Android.bp
-index 2029d7ec..4a194db4 100644
+index af0511b0..082d0244 100644
 --- a/build/soong/Android.bp
 +++ b/build/soong/Android.bp
-@@ -17,39 +17,22 @@ bootstrap_go_package {
+@@ -17,47 +17,27 @@ bootstrap_go_package {
      pluginFor: ["soong_build"],
  }
  
@@ -10,7 +10,7 @@ index 2029d7ec..4a194db4 100644
 -    name: "generated_kernel_includes",
 -
 -    // The headers make command
--    cmd: "$(PATH_OVERRIDE_SOONG) $(KERNEL_MAKE_CMD) $(KERNEL_MAKE_FLAGS) -C $(TARGET_KERNEL_SOURCE) O=$(KERNEL_BUILD_OUT_PREFIX)$(genDir) ARCH=$(KERNEL_ARCH) $(KERNEL_CROSS_COMPILE) headers_install",
+-    cmd: "$(PATH_OVERRIDE_SOONG) $(KERNEL_MAKE_CMD) $(KERNEL_MAKE_FLAGS) -C $(TARGET_KERNEL_SOURCE) O=$(KERNEL_BUILD_OUT_PREFIX)$(genDir) ARCH=$(KERNEL_ARCH) $(KERNEL_CROSS_COMPILE) headers_install && vendor/lineage/tools/clean_headers.sh $(KERNEL_BUILD_OUT_PREFIX)$(genDir)",
 -
 -    // Directories that can be imported by a cc_* module generated_headers property
 -    export_include_dirs: [
@@ -31,24 +31,37 @@ index 2029d7ec..4a194db4 100644
 -    ],
 -}
 -
-+// Stub for modules that depend on generated_kernel_headers (fallback when PATH_OVERRIDE_SOONG is unavailable)
- cc_library_headers {
-     name: "generated_kernel_headers",
+-cc_defaults {
+-    name: "generated_kernel_header_defaults",
 -    generated_headers: ["generated_kernel_includes"],
 -    export_generated_headers: ["generated_kernel_includes"],
+-    vendor_available: true,
+-    recovery_available: true,
+-}
+-
++// Stub for modules that depend on generated_kernel_headers (fallback when PATH_OVERRIDE_SOONG is unavailable)
++// mocha (A13/A14): el kernel 3.10 no pasa por el generator de headers (el stub A13 hacia
++// exactamente esto y A13 CONSTRUYO y ARRO).  El unico consumidor en el build de mocha es
++// android.hardware.memtrack@1.0-service-nvidia (device/xiaomi/mocha/hardware/nvidia/memtrack),
++// que solo usa <linux/ioctl.h> y <linux/types.h> (los da el uapi de bionic; rbtree/file/
++// dma-buf estan tras #if defined(__KERNEL__)).  qti_kernel_headers no tiene consumidor en
++// mocha (solo QCom/CAF).  A14 reestructuro el fichero (cc_defaults
++// generated_kernel_header_defaults del que dependen ambas libs): se stubbean LAS DOS y se
++// borran generator y defaults para que nada referencie generated_kernel_includes.
+ cc_library_headers {
+     name: "generated_kernel_headers",
+-    defaults: ["generated_kernel_header_defaults"],
 +    export_include_dirs: [],
-     vendor_available: true,
-     recovery_available: true,
++    vendor_available: true,
++    recovery_available: true,
  }
  
-+// cc_library_headers {
-+//     name: "generated_kernel_headers",
-+//     generated_headers: ["generated_kernel_includes"],
-+//     export_generated_headers: ["generated_kernel_includes"],
-+//     vendor_available: true,
-+//     recovery_available: true,
-+// }
-+
+ cc_library_headers {
+     name: "qti_kernel_headers",
+-    defaults: ["generated_kernel_header_defaults"],
++    export_include_dirs: [],
++    vendor_available: true,
++    recovery_available: true,
+ }
+ 
  // Target platform agnostic config modules
- soong_config_module_type {
-     name: "aapt_version_code",
