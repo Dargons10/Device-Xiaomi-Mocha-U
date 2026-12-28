@@ -15,7 +15,7 @@ index fe551c405d5..868d398bdda 100644
  				ti,pre-charge-current-limit-milliamp = <256>;
  				ti,charge-term-current-limit-milliamp = <400>;
 diff --git a/arch/arm/configs/tegra12_android_defconfig b/arch/arm/configs/tegra12_android_defconfig
-index 04d9545b9f4..75fedea0b7a 100644
+index 04d9545b9f4..1852288e5c8 100644
 --- a/arch/arm/configs/tegra12_android_defconfig
 +++ b/arch/arm/configs/tegra12_android_defconfig
 @@ -9,7 +9,14 @@ CONFIG_CGROUP_FREEZER=y
@@ -34,6 +34,105 @@ index 04d9545b9f4..75fedea0b7a 100644
  CONFIG_BLK_DEV_INITRD=y
  # CONFIG_ELF_CORE is not set
  CONFIG_EMBEDDED=y
+@@ -211,6 +218,12 @@ CONFIG_TEGRA_SATA_IDLE_POWERGATE=y
+ CONFIG_MD=y
+ CONFIG_BLK_DEV_DM=y
+ CONFIG_DM_CRYPT=y
++# MOCHA-A14 (entrada 50, mocha A13/A14): dm-verity lo requiere apexd para activar
++# APEXes (system/apex/apexd/apexd.cpp:545-572 crea dispositivo verity estandar).
++# Medido en boot #8: sin el, TODOS los apex mainline fallan con "Failed to create
++# Apex Verity device" (adbd/media/wifi/conscrypt/...) -> adbd no arranca -> el USB
++# nunca enumera en system. SHA-256 ya disponible (.config:4440), BLK_DEV_DM=y (:219).
++CONFIG_DM_VERITY=y
+ CONFIG_DM_UEVENT=y
+ CONFIG_NETDEVICES=y
+ CONFIG_DUMMY=y
+@@ -250,7 +263,10 @@ CONFIG_INPUT_KEYCHORD=y
+ CONFIG_INPUT_UINPUT=y
+ CONFIG_INPUT_GPIO=y
+ CONFIG_SERIO_LIBPS2=y
+-# CONFIG_VT is not set
++# MOCHA-A14 (Fase 5, entrada 47 — consola de arranque en pantalla): VT activado
++# para el console de framebuffer (fbcon se registra en tty0). Medido: sin esto
++# no hay ningún console de vídeo y el log del kernel sólo sale por UART.
++CONFIG_VT=y
+ # CONFIG_LEGACY_PTYS is not set
+ # CONFIG_DEVKMEM is not set
+ # CONFIG_SERIAL_8250 is not set
+@@ -362,6 +378,13 @@ CONFIG_TEGRA_NVAVP_AUDIO=y
+ #  la duplicación hacía que kconf ganara con "is not set" y TVC nunca se compilara)
+ CONFIG_VIDEO_OUTPUT_CONTROL=y
+ CONFIG_FB=y
++# MOCHA-A14 (Fase 5, entrada 47 — consola de arranque en pantalla): fbcon sobre
++# tegrafb (video=tegrafb viene en el cmdline de uboot, medido en /proc/cmdline
++# de TWRP). DUMMY_CONSOLE es símbolo sin prompt (default y en
++# drivers/video/console/Kconfig:72-75); se fija explícitamente por si VT no lo
++# selecciona. olddefconfig normalizará lo que no aplique.
++CONFIG_FRAMEBUFFER_CONSOLE=y
++CONFIG_DUMMY_CONSOLE=y
+ CONFIG_TEGRA_GRHOST=y
+ CONFIG_TEGRA_DC=y
+ CONFIG_TEGRA_DSI=y
+@@ -577,7 +600,20 @@ CONFIG_PRINTK_TIME=y
+ CONFIG_MAGIC_SYSRQ=y
+ CONFIG_DEBUG_SECTION_MISMATCH=y
+ CONFIG_LOCKUP_DETECTOR=y
+-# CONFIG_DETECT_HUNG_TASK is not set
++# MOCHA-A14 (entrada 50): hung task en D-state >120s -> panic -> reinicio automatico
++# (lib/Kconfig.debug:317-338: el help recomienda expresamente esta combo con
++# panic_timeout para auto-recuperacion). CONFIG_PANIC_TIMEOUT=5 (init/Kconfig:1257;
++# panic.c:42) + "panic=5" en cmdline (BoardConfig.mk:164, panic.c:499) = reinicio
++# 5s tras cualquier panico de kernel (doble seguro). HARDLOCKUP_DETECTOR existe
++# (Kconfig.debug:221) pero NO se activa: ARM perf-based, riesgo de falsos positivos
++# -> bucle de reinicios en fase de depuracion. SOFTLOCKUP_DETECTOR no existe como
++# simbolo propio en este kernel; LOCKUP_DETECTOR=y ya estaba activo (:596).
++CONFIG_DETECT_HUNG_TASK=y
++CONFIG_BOOTPARAM_HUNG_TASK_PANIC=y
++# MOCHA-A14 (entrada 90, Moway 2026-12-18): 5 -> 10 para alinear con "panic=10" del
++# cmdline (BoardConfig.mk) a pedido del usuario. Doble seguro con el watchdog HW
++# tegra-wdt (CONFIG_TEGRA_WATCHDOG=y :659 + feeder watchdogd init.tegra.rc:287).
++CONFIG_PANIC_TIMEOUT=10
+ CONFIG_SCHEDSTATS=y
+ # CONFIG_DEBUG_PREEMPT is not set
+ CONFIG_DEBUG_INFO=y
+@@ -612,6 +648,17 @@ CONFIG_WATCHDOG=y
+ CONFIG_WATCHDOG_CORE=y
+ CONFIG_WATCHDOG_NOWAYOUT=y
+ CONFIG_PALMAS_WATCHDOG=y
++# MOCHA-A14 (entrada 52): WDT0 hardware de tegra para recuperación automática
++# "cero manual" ante cuelgues (usuario acepta bucle de reinicios). El feeder ya
++# existe en plataforma: servicio watchdogd de init.tegra.rc (ruta corregida +
++# args 10 30 => timeout 40s, patea cada 10s) abre /dev/watchdog y patea en bucle.
++# Con NOWAYOUT=y (:646) abierto = no parable: si el sistema se cuelga y
++# watchdogd deja de patear, el HW resetea la tablet sola (~40s) sin botón físico.
++# ENABLE_ON_PROBE se queda APAGADO (:649): el wdt solo se activa cuando watchdogd
++# lo abre => feeder roto = sin protección pero sin bucle de reinicios (fallo seguro).
++# DT: nodo wdt0 ya existe en tegra124.dtsi:60 (compatible "nvidia,tegra-wdt",
++# sin status => okay), incluido vía tegra124-tn8.dtsi:1 en tegra124-mocha.dts.
++# Sepolicy ya cubierto por plataforma (watchdog_device + watchdogd rw_file_perms).
+ CONFIG_TEGRA_WATCHDOG=n
+ #CONFIG_TEGRA_WATCHDOG_ENABLE_ON_PROBE=y
+ # CONFIG_MAX77660_SYSTEM_WATCHDOG is not set
+diff --git a/arch/arm/kernel/calls.S b/arch/arm/kernel/calls.S
+index 25434b2dee3..07aa8d116a2 100644
+--- a/arch/arm/kernel/calls.S
++++ b/arch/arm/kernel/calls.S
+@@ -391,7 +391,14 @@
+ 		CALL(sys_finit_module)
+ /* 380 */	CALL(sys_ni_syscall)		/* reserved sys_sched_setattr */
+ 		CALL(sys_ni_syscall)		/* reserved sys_sched_getattr */
+-		CALL(sys_ni_syscall)		/* reserved sys_renameat2     */
++		/* mocha K-104 (A14, entrada 55): bionic implementa rename()/renameat()
++		 * sobre renameat2 (bionic/libc/bionic/rename.cpp); ese syscall llego en
++		 * 3.15 y NO existe en 3.10 -> ENOSYS system-wide medido en el boot #10:
++		 * init (persistent properties), vold (obb.new), installd (layout_version)
++		 * y derive_classpath (/data/system/environ/classpath -> BOOTCLASSPATH
++		 * vacio -> zygote aborta -> no arranca). La ranura 382 estaba reservada
++		 * desde el origen del arbol ("reserved sys_renameat2"). Impl en fs/namei.c. */
++		CALL(sys_renameat2)
+ 		CALL(sys_seccomp)
+ /* 385 */	CALL(sys_getrandom)
+ 		CALL(sys_memfd_create)
 diff --git a/arch/arm/mach-tegra/common.c b/arch/arm/mach-tegra/common.c
 index 6e619035db2..025a5baa2c8 100644
 --- a/arch/arm/mach-tegra/common.c
@@ -81,6 +180,35 @@ index 6e619035db2..025a5baa2c8 100644
  		reg = readl_relaxed(reset);
  		reg |= 0x10;
  		writel_relaxed(reg, reset);
+diff --git a/drivers/extcon/extcon-palmas.c b/drivers/extcon/extcon-palmas.c
+index 80156c8cfc9..cd7aee5316d 100644
+--- a/drivers/extcon/extcon-palmas.c
++++ b/drivers/extcon/extcon-palmas.c
+@@ -353,7 +353,23 @@ static int palmas_usb_probe(struct platform_device *pdev)
+ 
+ 	palmas_usb->edev.supported_cable = palmas_extcon_cable;
+ 	palmas_usb->edev.mutually_exclusive = mutually_exclusive;
+-	palmas_usb->edev.name  = (ext_name) ? ext_name : dev_name(&pdev->dev);
++	/* mocha K-104 (A14, entrada 55): nombre default determinista. Sin DT con
++	 * "extcon-name" ni platform data (connection_name) el edev heredaba
++	 * dev_name(&pdev->dev) (celula MFD "palmas-usb"; el prefix del log del boot
++	 * #10 era "palmas-usb extcon.11"), y tegra_udc busca "palmas-extcon"
++	 * (tegra_udc.c:1535/1565, puente K-103/K-103b del PMIC) -> lookup NULL ->
++	 * el puente de VBUS nunca corria y el gadget no enumeraba por el USB del PC
++	 * (medido: cero mensajes K-103 con el trabajo encomendado en el probe a
++	 * +1500ms y EXTCON_USB=1 desde el vbus-irq de @18:20:49.526). El DTB
++	 * vendor de TWRP si registra "palmas-extcon" (medido en /sys/class/extcon).
++	 * Ningun otro consumidor busca este edev por su nombre viejo (grep medido:
++	 * power_supply_extcon usa "tegra-udc"; el y-cable ya fallaba con -22). */
++	palmas_usb->edev.name  = (ext_name) ? ext_name : "palmas-extcon";
++	/* mocha K-103c (A14, entrada 58): confirmar en runtime el nombre final del
++	 * edev; el lookup de tegra_udc ("palmas-extcon", puente K-103/K-103b) depende
++	 * de el y el boot #11 no dejo trazas que lo confirmaran. */
++	dev_info(palmas_usb->dev, "mocha K-103c: edev.name final = '%s' (ext_name=%s)\n",
++		palmas_usb->edev.name, ext_name ? ext_name : "(default K-104)");
+ 
+ 	status = extcon_dev_register(&palmas_usb->edev, palmas_usb->dev);
+ 	if (status < 0) {
 diff --git a/drivers/power/bq2419x-charger.c b/drivers/power/bq2419x-charger.c
 index 0c6a6da8c04..8338ba0824f 100644
 --- a/drivers/power/bq2419x-charger.c
@@ -326,11 +454,331 @@ index 06489bc084a..049ded868cf 100644
  		break;
  	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
  		ret = bq27x00_simple_value(di->charge_design_full, val);
+diff --git a/drivers/usb/gadget/f_fs.c b/drivers/usb/gadget/f_fs.c
+index d39afa0ed01..f764572b019 100644
+--- a/drivers/usb/gadget/f_fs.c
++++ b/drivers/usb/gadget/f_fs.c
+@@ -28,6 +28,10 @@
+ 
+ #include <linux/usb/composite.h>
+ #include <linux/usb/functionfs.h>
++/* MOCHA-A14: AIO en f_fs (backport del esquema ep_aio_* de inode.c) necesita
++ * aio_complete/aio_put_req/kiocb_set_cancel_fn/-EIOCBQUEUED y use_mm/unuse_mm. */
++#include <linux/aio.h>
++#include <linux/mmu_context.h>
+ 
+ 
+ #define FUNCTIONFS_MAGIC	0xa647361 /* Chosen by a honest dice roll ;) */
+@@ -666,7 +670,7 @@ static ssize_t ffs_ep0_read(struct file *file, char __user *buf,
+ 
+ 		/* unlocks spinlock */
+ 		ret = __ffs_ep0_queue_wait(ffs, data, len);
+-		if (likely(ret > 0) && unlikely(__copy_to_user(buf, data, len)))
++		if (likely(ret > 0) && unlikely(__copy_to_user(buf, data, ret)))
+ 			ret = -EFAULT;
+ 		goto done_mutex;
+ 
+@@ -691,6 +695,32 @@ static int ffs_ep0_open(struct inode *inode, struct file *file)
+ 	if (unlikely(ffs->state == FFS_CLOSING))
+ 		return -EBUSY;
+ 
++	/*
++	 * An instance still FFS_ACTIVE with no function bound to a gadget is
++	 * one whose daemon has gone and whose descriptors describe nothing.
++	 * The state returns to FFS_READ_DESCRIPTORS when the open count
++	 * reaches zero, and the count is given back by the departing daemon's
++	 * last fput -- which is deferred to a workqueue. So a new daemon can
++	 * arrive first, take the count from one to two, and write its
++	 * descriptors into an active instance, where ep0 write reads them as
++	 * a reply to a setup that never happened and returns -ESRCH.
++	 *
++	 * Refuse the open instead. adbd answers a failure to open ep0 by
++	 * waiting a second and trying again, and a second is far longer than
++	 * a deferred fput, so the count reaches zero in between and the retry
++	 * finds an instance that has reset.
++	 *
++	 * Refusing rather than resetting here is deliberate. ffs_data_reset()
++	 * destroys the epfile array, and the departing daemon may still hold
++	 * ep1 or ep2 open; mainline made an early reset safe by moving epfile
++	 * into inode->i_private and clearing it on destroy, and without that
++	 * rework resetting from here would be a use-after-free. The guard on
++	 * a negative open count that 4.4 carries is the same trap -- mainline
++	 * removed it once the lifetime was fixed properly.
++	 */
++	if (unlikely(ffs->state == FFS_ACTIVE && !ffs->func))
++		return -EBUSY;
++
+ 	file->private_data = ffs;
+ 	ffs_data_opened(ffs);
+ 
+@@ -950,12 +980,262 @@ static long ffs_epfile_ioctl(struct file *file, unsigned code,
+ 	return ret;
+ }
+ 
++/* =====================================================================
++ * MOCHA-A14: soporte AIO para los endpoints de functionfs (f_fs).
++ *
++ * El adbd de A12+ solo mueve el transporte USB por AIO: lanza
++ * io_submit(IOCB_CMD_PREAD/PWRITE) sobre los ep de /dev/usb-ffs/adb. Este
++ * f_fs de kernel 3.10 solo exponia .read/.write sincronas, asi que io_submit
++ * devolvia EINVAL, adbd abortaba el transporte ("UsbFfs: connection
++ * terminated: failed to submit read: Invalid argument") y el host veia la
++ * tableta "offline" aunque el gadget enumerara.
++ *
++ * Se anaden .aio_read/.aio_write replicando el esquema ya probado de
++ * drivers/usb/gadget/inode.c (ep_aio_read/ep_aio_write/ep_aio_rwtail),
++ * adaptado a las estructuras de f_fs:
++ *  - cada operacion AIO reserva su propio usb_request; la via sincrona
++ *    (.read/.write) sigue usando ep->req y no se toca;
++ *  - el callback de complete resuelve el iocb con aio_complete(); en las
++ *    lecturas que traen datos la copia a user se aplaza a un workqueue
++ *    (use_mm/unuse_mm) porque al completar el iocb puede caer el mm;
++ *  - direccion: aio_read solo en endpoint OUT (epfile->in == 0) y aio_write
++ *    solo en IN (epfile->in == 1), igual que ep_aio_read/ep_aio_write.
++ * ===================================================================== */
++
++struct ffs_aio_priv {
++	struct usb_request	*req;
++	struct ffs_epfile	*epfile;
++	struct kiocb		*iocb;
++	struct mm_struct	*mm;
++	struct work_struct	work;
++	void			*buf;
++	const struct iovec	*iv;
++	unsigned long		nr_segs;
++	unsigned		actual;
++};
++
++static ssize_t ffs_aio_copy_to_user(struct ffs_aio_priv *priv)
++{
++	ssize_t len, total;
++	void *to_copy;
++	int i;
++
++	total = priv->actual;
++	len = 0;
++	to_copy = priv->buf;
++	for (i = 0; i < priv->nr_segs; i++) {
++		ssize_t this = min((ssize_t)priv->iv[i].iov_len, total);
++
++		if (copy_to_user(priv->iv[i].iov_base, to_copy, this)) {
++			if (len == 0)
++				len = -EFAULT;
++			break;
++		}
++
++		total -= this;
++		len += this;
++		to_copy += this;
++		if (total == 0)
++			break;
++	}
++
++	return len;
++}
++
++static void ffs_aio_user_copy_worker(struct work_struct *work)
++{
++	struct ffs_aio_priv *priv =
++		container_of(work, struct ffs_aio_priv, work);
++	struct mm_struct *mm = priv->mm;
++	struct kiocb *iocb = priv->iocb;
++	size_t ret;
++
++	use_mm(mm);
++	ret = ffs_aio_copy_to_user(priv);
++	unuse_mm(mm);
++
++	/* completar el iocb puede soltar ctx y mm: no tocar mm despues */
++	aio_complete(iocb, ret, ret);
++
++	kfree(priv->buf);
++	kfree(priv);
++}
++
++static void ffs_epfile_aio_complete(struct usb_ep *ep, struct usb_request *req)
++{
++	struct kiocb *iocb = req->context;
++	struct ffs_aio_priv *priv = iocb->private;
++	struct ffs_epfile *epfile = priv->epfile;
++
++	spin_lock(&epfile->ffs->eps_lock);
++	priv->req = NULL;
++
++	/* En escrituras, o lecturas sin datos, no hay nada que copiar a user:
++	 * se completa el iocb directamente. */
++	if (priv->iv == NULL || unlikely(req->actual == 0)) {
++		kfree(req->buf);
++		kfree(priv);
++		iocb->private = NULL;
++		/* aio_complete() reporta bytes transferidos _y_ errores */
++		aio_complete(iocb, req->actual ? req->actual : req->status,
++				req->status);
++	} else {
++		priv->buf = req->buf;
++		priv->actual = req->actual;
++		schedule_work(&priv->work);
++	}
++
++	spin_unlock(&epfile->ffs->eps_lock);
++
++	usb_ep_free_request(ep, req);
++}
++
++static int ffs_epfile_aio_cancel(struct kiocb *iocb, struct io_event *e)
++{
++	struct ffs_aio_priv *priv = iocb->private;
++	struct ffs_epfile *epfile = priv->epfile;
++	struct ffs_ep *ep;
++	int value;
++
++	local_irq_disable();
++	ep = epfile->ep;
++	if (likely(ep && ep->ep && priv->req))
++		value = usb_ep_dequeue(ep->ep, priv->req);
++	else
++		value = -EINVAL;
++	local_irq_enable();
++
++	aio_put_req(iocb);
++	return value;
++}
++
++static ssize_t ffs_epfile_aio_rwtail(struct kiocb *iocb, char *buf, size_t len,
++		struct ffs_epfile *epfile, const struct iovec *iv,
++		unsigned long nr_segs)
++{
++	struct ffs_aio_priv *priv;
++	struct usb_request *req;
++	struct ffs_ep *ep;
++	ssize_t value;
++
++	priv = kmalloc(sizeof *priv, GFP_KERNEL);
++	if (!priv) {
++		value = -ENOMEM;
++		goto fail_buf;
++	}
++
++	iocb->private = priv;
++	priv->iocb = iocb;
++	priv->epfile = epfile;
++	priv->iv = iv;
++	priv->nr_segs = nr_segs;
++	priv->actual = 0;
++	priv->mm = current->mm;
++	INIT_WORK(&priv->work, ffs_aio_user_copy_worker);
++
++	if (WARN_ON(epfile->ffs->state != FFS_ACTIVE)) {
++		value = -ENODEV;
++		goto fail_priv;
++	}
++
++	/* El endpoint debe estar ya habilitado; AIO no se queda esperando. */
++	ep = epfile->ep;
++	if (!ep) {
++		value = -ENODEV;
++		goto fail_priv;
++	}
++
++	kiocb_set_cancel_fn(iocb, ffs_epfile_aio_cancel);
++
++	spin_lock_irq(&epfile->ffs->eps_lock);
++	if (likely(epfile->ep == ep)) {
++		req = usb_ep_alloc_request(ep->ep, GFP_ATOMIC);
++		if (likely(req)) {
++			priv->req = req;
++			req->buf = buf;
++			req->length = len;
++			req->complete = ffs_epfile_aio_complete;
++			req->context = iocb;
++			value = usb_ep_queue(ep->ep, req, GFP_ATOMIC);
++			if (unlikely(value)) {
++				priv->req = NULL;
++				usb_ep_free_request(ep->ep, req);
++			}
++		} else {
++			value = -EAGAIN;
++		}
++	} else {
++		value = -ENODEV;
++	}
++	spin_unlock_irq(&epfile->ffs->eps_lock);
++
++	if (unlikely(value))
++		goto fail_priv;
++
++	return -EIOCBQUEUED;
++
++fail_priv:
++	kfree(priv);
++	iocb->private = NULL;
++fail_buf:
++	kfree(buf);
++	return value;
++}
++
++static ssize_t ffs_epfile_aio_read(struct kiocb *iocb, const struct iovec *iov,
++		unsigned long nr_segs, loff_t o)
++{
++	struct ffs_epfile *epfile = iocb->ki_filp->private_data;
++	char *buf;
++
++	/* solo endpoint OUT (host->gadget), como ep_aio_read */
++	if (unlikely(epfile->in))
++		return -EINVAL;
++
++	buf = kmalloc(iocb->ki_left, GFP_KERNEL);
++	if (unlikely(!buf))
++		return -ENOMEM;
++
++	return ffs_epfile_aio_rwtail(iocb, buf, iocb->ki_left, epfile, iov,
++			nr_segs);
++}
++
++static ssize_t ffs_epfile_aio_write(struct kiocb *iocb, const struct iovec *iov,
++		unsigned long nr_segs, loff_t o)
++{
++	struct ffs_epfile *epfile = iocb->ki_filp->private_data;
++	char *buf;
++	size_t len = 0;
++	int i;
++
++	/* solo endpoint IN (gadget->host), como ep_aio_write */
++	if (unlikely(!epfile->in))
++		return -EINVAL;
++
++	buf = kmalloc(iocb->ki_left, GFP_KERNEL);
++	if (unlikely(!buf))
++		return -ENOMEM;
++
++	for (i = 0; i < nr_segs; i++) {
++		if (unlikely(copy_from_user(buf + len, iov[i].iov_base,
++						iov[i].iov_len))) {
++			kfree(buf);
++			return -EFAULT;
++		}
++		len += iov[i].iov_len;
++	}
++
++	return ffs_epfile_aio_rwtail(iocb, buf, len, epfile, NULL, 0);
++}
++
+ static const struct file_operations ffs_epfile_operations = {
+ 	.llseek =	no_llseek,
+ 
+ 	.open =		ffs_epfile_open,
+ 	.write =	ffs_epfile_write,
+ 	.read =		ffs_epfile_read,
++	.aio_read =	ffs_epfile_aio_read,
++	.aio_write =	ffs_epfile_aio_write,
+ 	.release =	ffs_epfile_release,
+ 	.unlocked_ioctl =	ffs_epfile_ioctl,
+ #ifdef CONFIG_COMPAT
 diff --git a/drivers/usb/gadget/tegra_udc.c b/drivers/usb/gadget/tegra_udc.c
-index 89ed8be52d1..48ae6a1d956 100644
+index 89ed8be52d1..f5ef5647e7d 100644
 --- a/drivers/usb/gadget/tegra_udc.c
 +++ b/drivers/usb/gadget/tegra_udc.c
-@@ -1499,6 +1499,101 @@ static int tegra_usb_set_charging_current(struct tegra_udc *udc)
+@@ -1499,6 +1499,121 @@ static int tegra_usb_set_charging_current(struct tegra_udc *udc)
  	return ret;
  }
  
@@ -385,6 +833,12 @@ index 89ed8be52d1..48ae6a1d956 100644
 +static struct delayed_work mocha_vbus_work;
 +static struct notifier_block mocha_pmu_nb;
 +static int mocha_vbus_intentos;
++/* mocha K-110 (A14, entrada 64): medicion + reintento de pullup; los dos
++ * gates de tegra_pullup eran silenciosos en los boots #12-#16 (pila completa
++ * lista y bus del host en silencio). Ver mocha_pullup_retry_fn mas abajo. */
++static int mocha_pullup_intentos;
++static struct delayed_work mocha_pullup_retry;
++static void mocha_pullup_retry_schedule(struct tegra_udc *udc);
 +
 +static int tegra_vbus_session(struct usb_gadget *gadget, int is_active);
 +static int mocha_pmu_notify(struct notifier_block *nb, unsigned long old_state, void *data);
@@ -392,7 +846,8 @@ index 89ed8be52d1..48ae6a1d956 100644
 +static void mocha_vbus_work_fn(struct work_struct *w)
 +{
 +	struct tegra_udc *udc = mocha_udc;
-+	int pmu;
++	int pmu = -1;
++	bool vbus_reg;
 +
 +	if (udc == NULL)
 +		return;
@@ -402,22 +857,35 @@ index 89ed8be52d1..48ae6a1d956 100644
 +		/* el palmas-extcon puede sondearse despues que el udc: reintentar */
 +		if (++mocha_vbus_intentos < 40)
 +			schedule_delayed_work(&mocha_vbus_work, msecs_to_jiffies(3000));
-+		return;
++		/* mocha K-105: NO abortar aqui; el registro del udc detecta VBUS sin
++		 * depender del palmas-extcon (ver abajo). */
 +	}
-+	if (mocha_pmu_nb.notifier_call == NULL) {
++	if (mocha_edev_pmu != NULL && mocha_pmu_nb.notifier_call == NULL) {
 +		mocha_pmu_nb.notifier_call = mocha_pmu_notify;
 +		extcon_register_notifier(mocha_edev_pmu, &mocha_pmu_nb);
 +	}
-+	pmu = extcon_get_cable_state_(mocha_edev_pmu, EXTCON_USB);
-+	if (pmu < 0)
-+		return;
-+	if (pmu == 1 && !udc->vbus_active) {
++	if (mocha_edev_pmu != NULL)
++		pmu = extcon_get_cable_state_(mocha_edev_pmu, EXTCON_USB);
++	/* mocha K-105 (A14, entrada 58): el boot #11 midio que el trabajo corria en
++	 * silencio (cero mensajes K-103b) con el cable del PC puesto: o el lookup del
++	 * edev fallo o EXTCON_USB leyo 0.  El udc tiene su propio detector de VBUS en
++	 * registro: vbus_enabled() (:157-168) con !support_pmu_vbus (caso E1780) lee
++	 * VBUS_WAKEUP_REG/USB_SYS_VBUS_STATUS sin palmas.  Usarlo como fuente
++	 * adicional para iniciar/cerrar la sesion y dejar traza K-103c en cada pasada
++	 * (pmu, registro y estado) para medir el boot #12. */
++	vbus_reg = vbus_enabled(udc);
++	dev_info(&udc->pdev->dev,
++		"mocha K-103c: trabajo VBUS: edev_pmu=%s pmu=%d vbus_reg=%d vbus_active=%d\n",
++		mocha_edev_pmu ? "ok" : "NULL", pmu, vbus_reg, udc->vbus_active);
++	if ((pmu == 1 || vbus_reg) && !udc->vbus_active) {
 +		dev_info(&udc->pdev->dev,
-+			"mocha K-103b: el PMIC ve bus y el controlador esta parado; iniciando sesion de VBUS\n");
++			"mocha K-103b: hay bus (pmic=%d reg=%d) y el controlador esta parado; iniciando sesion de VBUS\n",
++			pmu, vbus_reg);
 +		tegra_vbus_session(&udc->gadget, 1);
-+	} else if (pmu == 0 && udc->vbus_active) {
++	} else if (udc->vbus_active && pmu != 1 && !vbus_reg) {
 +		dev_info(&udc->pdev->dev,
-+			"mocha K-103b: el PMIC quita el bus; cerrando sesion de VBUS\n");
++			"mocha K-103b: ya no hay bus (pmic=%d reg=%d); cerrando sesion de VBUS\n",
++			pmu, vbus_reg);
 +		tegra_vbus_session(&udc->gadget, 0);
 +	}
 +}
@@ -432,36 +900,425 @@ index 89ed8be52d1..48ae6a1d956 100644
  static int tegra_detect_cable_type(struct tegra_udc *udc)
  {
  	if (!udc->charging_supported) {
-@@ -1600,6 +1695,15 @@ static int tegra_vbus_session(struct usb_gadget *gadget, int is_active)
+@@ -1506,6 +1621,15 @@ static int tegra_detect_cable_type(struct tegra_udc *udc)
+ 		return 0;
+ 	}
+ 
++	/* mocha K-103c (A14, entrada 58): el veredicto del PHY decide si el
++	 * controlador arranca (SDP/CDP/DCP_MAXIM si; DCP/NON_STANDARD no).  Medir
++	 * las entradas en cada sesion; charger_det se re-lee solo para la traza y
++	 * cdp/maxim NO se re-llaman aqui para no repetir mediciones. */
++	dev_info(&udc->pdev->dev,
++		"mocha K-103c: detect entrada: charger_det=%d qc2_v=%d charging_supported=%d\n",
++		tegra_usb_phy_charger_detected(udc->phy), udc->qc2_voltage,
++		udc->charging_supported);
++
+ 	if (tegra_usb_phy_charger_detected(udc->phy)) {
+ 		if (tegra_usb_phy_cdp_charger_detected(udc->phy))
+ 			tegra_udc_set_charger_type(udc, CONNECT_TYPE_CDP);
+@@ -1600,10 +1724,46 @@ static int tegra_vbus_session(struct usb_gadget *gadget, int is_active)
  		udc->ep0_dir = 0;
  		udc->vbus_active = 1;
  		tegra_detect_cable_type(udc);
-+		/* mocha K-103: ver el comentario de mocha_pmu_ve_bus() */
++		/* mocha K-103/K-105: ver el comentario de mocha_pmu_ve_bus().  K-105:
++		 * se adiciona vbus_enabled() (registro del udc) como fuente de "hay bus"
++		 * porque mocha_pmu_ve_bus() depende del lookup del palmas-extcon y puede
++		 * fallar (medido boot #11: sin trazas K-103b).  NO se extiende a DCP a
++		 * la espera de la medicion K-103c del boot #12: un pared generico
++		 * tampoco-QC pasaria a SDP y cargaria ~4x mas lento (peor caso que el
++		 * comentario K-103 acepta solo para "cargador raro", no para pared). */
 +		if (mocha_sdp_forzado &&
 +		    udc->connect_type == CONNECT_TYPE_NON_STANDARD_CHARGER &&
-+		    mocha_pmu_ve_bus()) {
++		    (mocha_pmu_ve_bus() || vbus_enabled(udc))) {
 +			dev_info(&udc->pdev->dev,
-+				"mocha K-103: el PHY vio un cargador no estandar pero el PMIC dice que hay bus; tomando el puerto como SDP\n");
++				"mocha K-103/K-105: el PHY vio un cargador no estandar pero hay bus (reg=%d); tomando el puerto como SDP\n",
++				vbus_enabled(udc));
 +			tegra_udc_set_charger_type(udc, CONNECT_TYPE_SDP);
 +			tegra_usb_set_charging_current(udc);
 +		}
++		/* mocha K-103c (entrada 58): veredicto post-deteccion, para saber en
++		 * el boot #12 que tipo cayo el puerto del PC. */
++		dev_info(&udc->pdev->dev,
++			"mocha K-103c: post-detect connect_type=%d vbus_active=%d\n",
++			udc->connect_type, udc->vbus_active);
  		/* start the controller if USB host detected */
++		/* mocha K-105 (A14, entrada 58): en E1780 el PHY clasifica el puerto del
++		 * PC como cargador (qc2_voltage=12V, board-mocha :477-491 -> NON_STANDARD
++		 * transitorio -> DCP final en tegra_detect_cable_type :1610-1625) y DCP NO
++		 * esta en la lista de arranque: el controlador nunca corria y el gadget no
++		 * enumeraba (medido boots #10/#11: cero trazas de sesion/clasificacion).
++		 * Arrancar TAMBIEN en DCP cuando hay bus (palmas o registro del udc) SIN
++		 * tocar connect_type: la corriente se queda en el limite DCP (3A,
++		 * board-mocha :490) para no penalizar un pared generico (~4x mas lento si
++		 * se forzara SDP), y tegra_vbus_draw() (:1723+) reclasifica a SDP y aplica
++		 * la corriente que reporta el host en cuanto responde SET_CONFIGURATION.
++		 * Peor caso (pared): controlador corriendo sin enumerar, carga igual --
++		 * seguro (filosofia K-103). */
  		if ((udc->connect_type == CONNECT_TYPE_SDP) ||
  		    (udc->connect_type == CONNECT_TYPE_CDP) ||
-@@ -2984,6 +3088,13 @@ static int __init tegra_udc_probe(struct platform_device *pdev)
+-		    (udc->connect_type == CONNECT_TYPE_DCP_MAXIM))
++		    (udc->connect_type == CONNECT_TYPE_DCP_MAXIM) ||
++		    (udc->connect_type == CONNECT_TYPE_DCP &&
++		     mocha_sdp_forzado &&
++		     (mocha_pmu_ve_bus() || vbus_enabled(udc))))
+ 			dr_controller_run(udc);
+ 	}
+ 	mutex_unlock(&udc->sync_lock);
+@@ -1656,15 +1816,32 @@ static int tegra_pullup(struct usb_gadget *gadget, int is_on)
+ 
+ 	udc = container_of(gadget, struct tegra_udc, gadget);
+ 	udc->softconnect = (is_on != 0);
++	/* mocha K-110 (A14, entrada 64): medicion de cada llamada -- los dos
++	 * gates (transceiver y can_pullup) no dejaban rastro en los boots
++	 * #12-#16 y el bus del host quedo en silencio con la pila completa. */
++	dev_info(&udc->pdev->dev,
++		"mocha K-110: pullup(%d) transceiver=%s state=%d drv=%d soft=%d vbus=%d\n",
++		is_on, udc->transceiver ? "set" : "NULL",
++		udc->transceiver ? (int)udc->transceiver->state : -1,
++		udc->driver ? 1 : 0, udc->softconnect ? 1 : 0,
++		udc->vbus_active ? 1 : 0);
+ 	if (udc->transceiver && udc->transceiver->state !=
+-			OTG_STATE_B_PERIPHERAL)
+-			return 0;
++			OTG_STATE_B_PERIPHERAL) {
++		dev_info(&udc->pdev->dev,
++			"mocha K-110: pullup GATE transceiver != B_PERIPHERAL(%d)\n",
++			(int)OTG_STATE_B_PERIPHERAL);
++		if (is_on)
++			mocha_pullup_retry_schedule(udc);
++		return 0;
++	}
+ 
+ 	/* set interrupt latency to 125 uS (1 uFrame) */
+ 	tmp = udc_readl(udc, USB_CMD_REG_OFFSET);
+ 	tmp &= ~USB_CMD_ITC;
+ 	tmp |= USB_CMD_ITC_1_MICRO_FRM;
+ 	if (can_pullup(udc)) {
++		dev_info(&udc->pdev->dev,
++			"mocha K-110: pullup RUN_STOP escrito\n");
+ 		udc_writel(udc, tmp | USB_CMD_RUN_STOP, USB_CMD_REG_OFFSET);
+ 		/*
+ 		 * We cannot tell difference between a SDP and non-standard
+@@ -1680,14 +1857,50 @@ static int tegra_pullup(struct usb_gadget *gadget, int is_on)
+ 			schedule_delayed_work(&udc->non_std_charger_work,
+ 				msecs_to_jiffies(NON_STD_CHARGER_DET_TIME_MS));
+ 	} else {
++		dev_info(&udc->pdev->dev,
++			"mocha K-110: pullup can_pullup FALSE -> RUN_STOP claro\n");
+ 		cancel_delayed_work(&udc->non_std_charger_work);
+ 		udc_writel(udc, (tmp & ~USB_CMD_RUN_STOP), USB_CMD_REG_OFFSET);
++		if (is_on)
++			mocha_pullup_retry_schedule(udc);
+ 	}
+ 
+ 	DBG("%s(%d) END\n", __func__, __LINE__);
+ 	return 0;
+ }
+ 
++/* mocha K-110 (A14, entrada 64): reintento de pullup cuando fallo por gate
++ * (transceiver no PERIPHERAL) o por can_pullup (driver/softconnect/vbus_active).
++ * Maximo 6 intentos cada 2s (~12s de ventana): cubre el orden de enable antes
++ * de que la sesion VBUS o el estado otg este listos. Medido en TWRP:
++ * reconexion limpia ~20s despues del boot -> enumeracion (high-speed config +
++ * CONFIGURED); nuestro sistema: enable ~18s tras un attach con flap
++ * (id-state 0x10 -> "All cable detached" ~0.3s despues del attach) sin
++ * reconexion posterior -> bus del host en silencio en boots #12-#16. */
++static void mocha_pullup_retry_fn(struct work_struct *w)
++{
++	struct tegra_udc *udc = mocha_udc;
++
++	if (udc == NULL)
++		return;
++	if (mocha_pullup_intentos <= 0) {
++		dev_info(&udc->pdev->dev,
++			"mocha K-110: pullup retry agotado (6); gate persiste\n");
++		return;
++	}
++	mocha_pullup_intentos--;
++	dev_info(&udc->pdev->dev, "mocha K-110: reintento pullup (quedan %d)\n",
++		mocha_pullup_intentos);
++	tegra_pullup(&udc->gadget, 1);
++}
++
++static void mocha_pullup_retry_schedule(struct tegra_udc *udc)
++{
++	if (mocha_pullup_intentos <= 0)
++		mocha_pullup_intentos = 6;
++	schedule_delayed_work(&mocha_pullup_retry, msecs_to_jiffies(2000));
++}
++
+ /* Release udc structures */
+ static void tegra_udc_release(struct device *dev)
+ {
+@@ -2639,8 +2852,30 @@ static int tegra_udc_start(struct usb_gadget *g,
+ 
+ 	/* Enable DR IRQ reg and Set usbcmd reg  Run bit */
+ 	if (vbus_enabled(udc) && !(udc->transceiver
+-			&& udc->transceiver->state != OTG_STATE_B_PERIPHERAL))
+-		tegra_vbus_session(&udc->gadget, 1);
++			&& udc->transceiver->state != OTG_STATE_B_PERIPHERAL)) {
++		if (udc->vbus_active) {
++			/*
++			 * A gadget driver attaching is not a cable arriving.
++			 * The session is already up -- the PHY is powered and
++			 * the charger has been identified -- so bring the
++			 * controller back without touching either. What is
++			 * skipped here is what costs the time:
++			 * tegra_usb_phy_power_on() and tegra_detect_cable_type(),
++			 * the latter spending the intervals BC1.2 requires
++			 * between its measurements.
++			 */
++			mutex_lock(&udc->sync_lock);
++			dr_controller_setup(udc);
++			ep0_setup(udc);
++			udc->usb_state = USB_STATE_ATTACHED;
++			udc->ep0_state = WAIT_FOR_SETUP;
++			udc->ep0_dir = 0;
++			dr_controller_run(udc);
++			mutex_unlock(&udc->sync_lock);
++		} else {
++			tegra_vbus_session(&udc->gadget, 1);
++		}
++	}
+ 
+ 	printk(KERN_INFO "%s: bind to driver %s\n",
+ 			udc->gadget.name, driver->driver.name);
+@@ -2659,10 +2894,18 @@ static int tegra_udc_stop(struct usb_gadget *g,
+ 
+ 	DBG("%s(%d) BEGIN\n", __func__, __LINE__);
+ 
+-	tegra_vbus_session(&udc->gadget, 0);
+-
+ 	/* stand operation */
+ 	spin_lock_irqsave(&udc->lock, flags);
++	/*
++	 * The gadget driver is going away, not the cable. Stop the controller
++	 * so nothing is answered on the bus, and leave the VBUS session --
++	 * the powered PHY, the identified charger, the current limit -- where
++	 * it is: it describes what is plugged in, and nothing has been
++	 * unplugged. usb_gadget_vbus_disconnect() from the OTG driver is what
++	 * ends a session, and it still does.
++	 */
++	if (udc->vbus_active)
++		dr_controller_stop(udc);
+ 	udc->gadget.speed = USB_SPEED_UNKNOWN;
+ 	nuke(&udc->eps[0], -ESHUTDOWN);
+ 	list_for_each_entry(loop_ep, &udc->gadget.ep_list,
+@@ -2984,6 +3227,19 @@ static int __init tegra_udc_probe(struct platform_device *pdev)
  #endif
  
  	/* External connector */
 +	/* mocha K-103b: encomendar el puente de VBUS del PMIC (palmas-extcon puede ir
 +	 * despues que el udc en el orden de arranque, por eso el trabajo se re-intenta). */
 +	INIT_DELAYED_WORK(&mocha_vbus_work, mocha_vbus_work_fn);
++	INIT_DELAYED_WORK(&mocha_pullup_retry, mocha_pullup_retry_fn);
 +	mocha_udc = udc;
 +	if (mocha_sdp_forzado)
 +		schedule_delayed_work(&mocha_vbus_work, msecs_to_jiffies(1500));
++	/* mocha K-103c (A14, entrada 58): traza de encomienda del trabajo puente. */
++	dev_info(&udc->pdev->dev,
++		"mocha K-103c: probe: sdp_forzado=%d trabajo VBUS %s\n",
++		mocha_sdp_forzado,
++		mocha_sdp_forzado ? "encomendado (+1500ms)" : "NO encomendado");
 +
  	udc->edev = kzalloc(sizeof(struct extcon_dev), GFP_KERNEL);
  	if (!udc->edev) {
  		dev_err(&pdev->dev, "failed to allocate memory for extcon\n");
+diff --git a/drivers/video/cfbimgblt.c b/drivers/video/cfbimgblt.c
+index baed57d3cff..da1ff01fc7b 100644
+--- a/drivers/video/cfbimgblt.c
++++ b/drivers/video/cfbimgblt.c
+@@ -294,9 +294,12 @@ void cfb_imageblit(struct fb_info *p, const struct fb_image *image)
+ 			bgcolor = image->bg_color;
+ 		}	
+ 		
+-		if (32 % bpp == 0 && !start_index && !pitch_index && 
+-		    ((width & (32/bpp-1)) == 0) &&
+-		    bpp >= 8 && bpp <= 32) 			
++		/* MOCHA-K167: guard bpp BEFORE any division by bpp. The previous order
++		 * evaluated 32 % bpp and 32/bpp-1 first (&& short-circuits left-to-right),
++		 * so bpp==0 caused 'Division by zero in kernel' (133x/boot on mocha).
++		 * Validate the range first, then the divisibility checks. */
++		if (bpp >= 8 && bpp <= 32 && 32 % bpp == 0 && !start_index && !pitch_index &&
++		    ((width & (32/bpp-1)) == 0))
+ 			fast_imageblit(image, p, dst1, fgcolor, bgcolor);
+ 		else 
+ 			slow_imageblit(image, p, dst1, fgcolor, bgcolor,
+diff --git a/drivers/video/tegra/dc/ext/dev.c b/drivers/video/tegra/dc/ext/dev.c
+index 38dc4a928ee..b862f77f4a8 100644
+--- a/drivers/video/tegra/dc/ext/dev.c
++++ b/drivers/video/tegra/dc/ext/dev.c
+@@ -822,7 +822,8 @@ static int tegra_dc_ext_flip(struct tegra_dc_ext_user *user,
+ 			     struct tegra_dc_ext_flip_windowattr *win,
+ 			     int win_num,
+ 			     __u32 *syncpt_id, __u32 *syncpt_val,
+-			     int *syncpt_fd, __u16 *dirty_rect)
++			     int *syncpt_fd, __u16 *dirty_rect,
++			     bool fence_at_post_val)
+ {
+ 	struct tegra_dc_ext *ext = user->ext;
+ 	struct tegra_dc_ext_flip_data *data;
+@@ -900,9 +901,32 @@ static int tegra_dc_ext_flip(struct tegra_dc_ext_user *user,
+ 
+ 	if (syncpt_fd) {
+ 		if (post_sync_id != NVSYNCPT_INVALID) {
++			/*
++			 * Two consumers, two places for the fence's threshold.
++			 *
++			 * The stock HWC1 module wants post_sync_val + 1: moving
++			 * it to post_sync_val puts that device into a userspace
++			 * reboot loop (sys.init.updatable_crashing via
++			 * vendor.audio-hal) within a couple of minutes. The
++			 * threshold is left above the value the flip worker
++			 * raises the syncpoint to, and something downstream --
++			 * the next flip, or the disable path's flush -- carries
++			 * it the rest of the way.
++			 *
++			 * The HWC2 composer waits on the fence itself, with no
++			 * downstream step to rely on: the worker's increment is
++			 * the last one this frame gets, so the threshold sits
++			 * at post_sync_val exactly, and the fence answers the
++			 * moment the worker has handed the window to the
++			 * controller. Left above it, the composer's own wait
++			 * times out every frame and the framework runs at
++			 * one frame a second.
++			 */
+ 			ret = nvhost_syncpt_create_fence_single_ext(
+ 					ext->dc->ndev, post_sync_id,
+-					post_sync_val + 1, "flip-fence",
++					fence_at_post_val ? post_sync_val
++							  : post_sync_val + 1,
++					"flip-fence",
+ 					syncpt_fd);
+ 			if (ret) {
+ 				dev_err(&ext->dc->ndev->dev,
+@@ -1228,7 +1252,7 @@ static long tegra_dc_ioctl(struct file *filp, unsigned int cmd,
+ 		ret = tegra_dc_ext_flip(user, args.win,
+ 			TEGRA_DC_EXT_FLIP_N_WINDOWS,
+ 			&args.post_syncpt_id, &args.post_syncpt_val, NULL,
+-			NULL);
++			NULL, false);
+ 
+ 		if (copy_to_user(user_arg, &args, sizeof(args)))
+ 			return -EFAULT;
+@@ -1258,7 +1282,7 @@ static long tegra_dc_ioctl(struct file *filp, unsigned int cmd,
+ 
+ 		ret = tegra_dc_ext_flip(user, win, win_num,
+ 			&args.post_syncpt_id, &args.post_syncpt_val, NULL,
+-			args.dirty_rect);
++			args.dirty_rect, false);
+ 
+ 		if (copy_to_user(compat_ptr(args.win), win,
+ 			sizeof(*win) * win_num) ||
+@@ -1292,7 +1316,7 @@ static long tegra_dc_ioctl(struct file *filp, unsigned int cmd,
+ 
+ 		ret = tegra_dc_ext_flip(user, win, win_num,
+ 			&args.post_syncpt_id, &args.post_syncpt_val, NULL,
+-			args.dirty_rect);
++			args.dirty_rect, false);
+ 
+ 		if (copy_to_user(args.win, win, sizeof(*win) * win_num) ||
+ 			copy_to_user(user_arg, &args, sizeof(args))) {
+@@ -1324,7 +1348,54 @@ static long tegra_dc_ioctl(struct file *filp, unsigned int cmd,
+ 		}
+ 
+ 		ret = tegra_dc_ext_flip(user, win, win_num,
+-			NULL, NULL, &args.post_syncpt_fd, args.dirty_rect);
++			NULL, NULL, &args.post_syncpt_fd, args.dirty_rect,
++			false);
++
++		if (copy_to_user((void *)(uintptr_t)args.win, win,
++				 sizeof(*win) * win_num) ||
++			copy_to_user(user_arg, &args, sizeof(args))) {
++			kfree(win);
++			return -EFAULT;
++		}
++
++		kfree(win);
++		return ret;
++	}
++	case TEGRA_DC_EXT_FLIP4:
++	{
++		int ret;
++		int win_num;
++		struct tegra_dc_ext_flip_4 args;
++		struct tegra_dc_ext_flip_windowattr *win;
++
++		if (copy_from_user(&args, user_arg, sizeof(args)))
++			return -EFAULT;
++
++		win_num = args.win_num;
++		win = kzalloc(sizeof(*win) * win_num, GFP_KERNEL);
++
++		if (copy_from_user(win, (void *)(uintptr_t)args.win,
++				   sizeof(*win) * win_num)) {
++			kfree(win);
++			return -EFAULT;
++		}
++
++		/*
++		 * The composer on this device sends flags = 0 and no user
++		 * data: what it wants from flip_4 over flip_3 is the present
++		 * fence, nothing more. Refuse anything else rather than
++		 * composite with a request we would silently drop -- none of
++		 * the head flags can be honoured here yet (this kernel has no
++		 * yuv_bypass path and no VRR handshake with window groups).
++		 */
++		if (args.flags != 0 || args.nr_elements != 0) {
++			kfree(win);
++			return -EINVAL;
++		}
++
++		ret = tegra_dc_ext_flip(user, win, win_num,
++			NULL, NULL, &args.post_syncpt_fd, args.dirty_rect,
++			true);
+ 
+ 		if (copy_to_user((void *)(uintptr_t)args.win, win,
+ 				 sizeof(*win) * win_num) ||
+@@ -1386,6 +1457,43 @@ static long tegra_dc_ioctl(struct file *filp, unsigned int cmd,
+ 
+ 		kfree(win);
+ 
++		return ret;
++	}
++	case TEGRA_DC_EXT_SET_PROPOSED_BW_3:
++	{
++		int ret;
++		int win_num;
++		struct tegra_dc_ext_flip_3 args;
++		struct tegra_dc_ext_flip_windowattr *win;
++
++		/*
++		 * flip_4's head is flip_3's structure byte for byte (the
++		 * fourth revision only appends its user-data tail), so the
++		 * HWC2 composer -- which fills a flip_4 and hands the same
++		 * pointer to this request -- is read correctly through the
++		 * smaller structure. Without this case the composer's
++		 * bandwidth question falls through to the default and is
++		 * answered EINVAL, which it reads as "the plan will not
++		 * fit" and logs on every frame.
++		 */
++		if (copy_from_user(&args, user_arg, sizeof(args)))
++			return -EFAULT;
++
++		win_num = args.win_num;
++		if (win_num > DC_N_WINDOWS)
++			return -EINVAL;
++		win = kzalloc(sizeof(*win) * win_num, GFP_KERNEL);
++
++		if (copy_from_user(win, (void *)(uintptr_t)args.win,
++				   sizeof(*win) * win_num)) {
++			kfree(win);
++			return -EFAULT;
++		}
++
++		ret = tegra_dc_ext_negotiate_bw(user, win, win_num);
++
++		kfree(win);
++
+ 		return ret;
+ 	}
+ #endif
 diff --git a/drivers/video/tegra/host/bus_client.c b/drivers/video/tegra/host/bus_client.c
 index e3b9932a6f1..15376787343 100644
 --- a/drivers/video/tegra/host/bus_client.c
@@ -1269,6 +2126,32 @@ index 52d17e77cb7..088d133709c 100644
  			}
  			check_count++;
  		}
+diff --git a/fs/namei.c b/fs/namei.c
+index 4acf142d3df..b62d6462c3b 100644
+--- a/fs/namei.c
++++ b/fs/namei.c
+@@ -4124,6 +4124,21 @@ exit:
+ 	return error;
+ }
+ 
++/* mocha K-104 (A14, entrada 55): backport minimo de renameat2 (llego en 3.15).
++ * Bionic de A14 implementa rename() y renameat() como llamadas a renameat2 con
++ * flags=0; sin este syscall TODO rename de Android 14 falla con ENOSYS (medido
++ * en el boot #10: init/vold/installd/derive_classpath -> ver calls.S:382).
++ * flags!=0 (RENAME_NOREPLACE/EXCHANGE/WHITEOUT) no tiene infraestructura en
++ * 3.10 (rename_lock etc.): se responde -EINVAL; ningun consumidor medido del
++ * arranque los usa (todos pasan por libc con flags=0). */
++SYSCALL_DEFINE5(renameat2, int, olddfd, const char __user *, oldname,
++		int, newdfd, const char __user *, newname, unsigned int, flags)
++{
++	if (flags != 0)
++		return -EINVAL;
++	return sys_renameat(olddfd, oldname, newdfd, newname);
++}
++
+ SYSCALL_DEFINE2(rename, const char __user *, oldname, const char __user *, newname)
+ {
+ 	return sys_renameat(AT_FDCWD, oldname, AT_FDCWD, newname);
 diff --git a/fs/proc/meminfo.c b/fs/proc/meminfo.c
 index 677ab67ad6c..09086c8d674 100644
 --- a/fs/proc/meminfo.c
@@ -1360,6 +2243,88 @@ index 7ee5f89c496..93445db9b05 100644
 +	_IOWR(NVHOST_IOCTL_MAGIC, 26, struct nvhost_submit_args_legacy)
  #define	NVHOST_IOCTL_CHANNEL_MODULE_REGRDWR	\
  	_IOWR(NVHOST_IOCTL_MAGIC, 27, struct nvhost_ctrl_module_regrdwr_args)
+ 
+diff --git a/include/linux/nvmap.h b/include/linux/nvmap.h
+index f9c959cff7b..f25cbc0d8ce 100644
+--- a/include/linux/nvmap.h
++++ b/include/linux/nvmap.h
+@@ -38,6 +38,13 @@
+ #define NVMAP_HEAP_CARVEOUT_IRAM    (1ul<<29)
+ #define NVMAP_HEAP_CARVEOUT_VPR     (1ul<<28)
+ #define NVMAP_HEAP_CARVEOUT_TSEC    (1ul<<27)
++/* mocha port (SmokeR24.1 stub): composer zone bit, same value as theirs.
++ * This kernel does NOT reserve the composer carveout (the DTS placement,
++ * nvmap_init registration and gk20a zone coherency of fbc47c811/8a4844318
++ * are not ported), so allocations asking for this heap are cleanly refused
++ * (no matching carveout, no silent fallback) and the composer VIC zone
++ * path degrades to its other paths by design. */
++#define NVMAP_HEAP_CARVEOUT_COMPOSER  (1ul<<26)
+ #define NVMAP_HEAP_CARVEOUT_GENERIC (1ul<<0)
+ 
+ #define NVMAP_HEAP_CARVEOUT_MASK    (NVMAP_HEAP_IOVMM - 1)
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index b86e90bec33..d206f4455e5 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -756,6 +756,10 @@ asmlinkage long sys_linkat(int olddfd, const char __user *oldname,
+ 			   int newdfd, const char __user *newname, int flags);
+ asmlinkage long sys_renameat(int olddfd, const char __user * oldname,
+ 			     int newdfd, const char __user * newname);
++/* mocha K-104 (A14, entrada 55): backport para bionic (rename sobre renameat2) */
++asmlinkage long sys_renameat2(int olddfd, const char __user * oldname,
++			      int newdfd, const char __user * newname,
++			      unsigned int flags);
+ asmlinkage long sys_futimesat(int dfd, const char __user *filename,
+ 			      struct timeval __user *utimes);
+ asmlinkage long sys_faccessat(int dfd, const char __user *filename, int mode);
+diff --git a/include/video/tegra_dc_ext.h b/include/video/tegra_dc_ext.h
+index da72aa5f68d..5306a9150c9 100644
+--- a/include/video/tegra_dc_ext.h
++++ b/include/video/tegra_dc_ext.h
+@@ -186,6 +186,28 @@ struct tegra_dc_ext_flip_3 {
+ 	__u16 dirty_rect[4]; /* x,y,w,h for partial screen update. 0 ignores */
+ };
+ 
++/*
++ * tegra_dc_ext_flip_4 : flip_3 plus head flags and an optional array of
++ * per-flip user data.
++ *
++ * flags carries the TEGRA_DC_EXT_FLIP_HEAD_FLAG_* bits, nr_elements/data
++ * point at an array of struct tegra_dc_ext_flip_user_data (HDR metadata and
++ * the like). The HWC2 composer that speaks this ioctl leaves all of them
++ * zero on this device -- it only wants post_syncpt_fd -- but the layout has
++ * to match what it fills in, otherwise every field is read at the wrong
++ * offset.
++ */
++struct tegra_dc_ext_flip_4 {
++	__u64 win; /* pointer: struct tegra_dc_ext_flip_windowattr* */
++	__u8 win_num;
++	__u8 flags;
++	__u16 reserved2; /* unused - must be 0 */
++	__s32 post_syncpt_fd;
++	__u16 dirty_rect[4]; /* x,y,w,h for partial screen update. 0 ignores */
++	__u32 nr_elements; /* number of data entities pointed to by data */
++	__u64 data; /* pointer to struct tegra_dc_ext_flip_user_data */
++};
++
+ /*
+  * Cursor image format:
+  *
+@@ -433,6 +455,15 @@ struct tegra_dc_ext_feature {
+ #define TEGRA_DC_EXT_FLIP3 \
+ 	_IOWR('D', 0x14, struct tegra_dc_ext_flip_3)
+ 
++/*
++ * flip_4 keeps upstream's number and direction (0x1D, _IOW). The request
++ * comes in whole and the only answer -- whether the present fence landed in
++ * post_syncpt_fd -- is written back into the same buffer, so the ioctl()
++ * wrapper does not need the read half that flip_3 asks for.
++ */
++#define TEGRA_DC_EXT_FLIP4 \
++	_IOW('D', 0x1D, struct tegra_dc_ext_flip_4)
++
+ #define TEGRA_DC_EXT_SET_VBLANK \
+ 	_IOW('D', 0x15, struct tegra_dc_ext_set_vblank)
  
 diff --git a/mm/page_alloc.c b/mm/page_alloc.c
 index 09260373b34..7da0cff347e 100644
