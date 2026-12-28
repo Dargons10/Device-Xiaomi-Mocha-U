@@ -45,7 +45,21 @@ extern void _ZN7android8String16D1Ev(void **str16P);
 extern void _ZN7android13SensorManagerD1Ev(void *sensorMgr);
 
 //android::SensorManager::SensorManager(android::String16 const&)
+// MOCHA-A14 (Fase 4): A14 cambió este ctor a (String16 const&, int deviceId) —
+// _ZN7android13SensorManagerC1ERKNS_8String16Ei (verificado exportado en
+// libsensor.so con nm -D; SensorManager.cpp:151-156: guarda mDeviceId y llama a
+// assertStateLocked). El de 1 arg ya no se exporta, así que el símbolo A13 lo
+// DEFINIMOS aquí (antes lo provedaba libsensor) reenviando al ctor A14 con
+// deviceId=0 (dispositivo por defecto; mDeviceId solo afecta a canales
+// directos). Lo llama el propio shim desde _ZN7android13SensorManagerC1Ev
+// (el blob usa ese), con el paquete "android".
 extern void _ZN7android13SensorManagerC1ERKNS_8String16E(void *sensorMgr, void **str16P);
+extern void _ZN7android13SensorManagerC1ERKNS_8String16Ei(void *sensorMgr, void **str16P, int deviceId);
+
+void _ZN7android13SensorManagerC1ERKNS_8String16E(void *sensorMgr, void **str16P)
+{
+    _ZN7android13SensorManagerC1ERKNS_8String16Ei(sensorMgr, str16P, 0 /* deviceId: por defecto */);
+}
 
 //android::SensorManager::createEventQueue(android::String8, int)
 //android::SensorManager::createEventQueue(const String8&, int32_t pid, const String16&)
