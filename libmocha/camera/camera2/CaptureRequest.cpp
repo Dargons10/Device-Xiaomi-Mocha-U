@@ -56,7 +56,7 @@ status_t CaptureRequest::readFromParcel(Parcel* parcel) {
         size_t len;
         const char16_t* className = parcel->readString16Inplace(&len);
         ALOGV("%s: Read surface class = %s", __FUNCTION__,
-              className != NULL ? String8(className).string() : "<null>");
+              className != NULL ? String8(className).c_str() : "<null>");
 
         if (className == NULL) {
             continue;
@@ -65,7 +65,7 @@ status_t CaptureRequest::readFromParcel(Parcel* parcel) {
         // Surface.writeToParcel
         const char16_t* name = parcel->readString16Inplace(&len);
         ALOGV("%s: Read surface name = %s", __FUNCTION__,
-            name != NULL ? String8(name).string() : "<null>");
+            name != NULL ? String8(name).c_str() : "<null>");
         sp<IBinder> binder(parcel->readStrongBinder());
         ALOGV("%s: Read surface binder = %p",
               __FUNCTION__, binder.get());

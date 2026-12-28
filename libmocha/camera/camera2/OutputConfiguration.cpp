@@ -62,7 +62,7 @@ OutputConfiguration::OutputConfiguration(const Parcel& parcel) {
     mRotation = rotation;
 
     ALOGV("%s: OutputConfiguration: bp = %p, name = %s", __FUNCTION__,
-          gbp.get(), String8(name).string());
+          gbp.get(), String8(name).c_str());
 }
 
 OutputConfiguration::OutputConfiguration(sp<IGraphicBufferProducer>& gbp, int rotation) {
