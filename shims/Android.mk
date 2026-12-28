@@ -23,6 +23,21 @@ LOCAL_SRC_FILES := atomic.cpp
 LOCAL_MODULE := libshim_atomic
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES
 LOCAL_CFLAGS := -O3 -Wno-unused-variable -Wno-unused-parameter
+# MOCHA-A14 (K-112, entrada 69): DF_1_GLOBAL es OBLIGATORIO -- bionic construye
+# el alcance de reubicacion (linker.cpp:1858 get_global_group + local_group) con
+# linker_namespaces.cpp:127-135: "main executable, LD_PRELOADs y librerias con
+# la bandera ELF DF_1_GLOBAL"; RTLD_GLOBAL (dlopen) NO cuenta ahi (solo
+# get_shared_group, no usado en relocations). Medido boots #16/#17/#18: el shim
+# cargado via android_load_sphal_library(RTLD_GLOBAL) en el ns "default" (mismo
+# ns que el blob, rama sphal:/vendor/lib OK) PERO sin DF_1_GLOBAL -> el blob
+# (hwcomposer/gralloc.tegra.so) sigue sin localizar android_atomic_*
+# ("cannot locate symbol"). Con -Wl,-z,global se marca DF_1_GLOBAL en
+# DT_FLAGS_1 (verificado con lld del arbol: "NOW GLOBAL"; patron ya usado en
+# bionic/tests/libs/Android.bp) -> el shim entra en get_global_group() del ns
+# "default" -> la reubicacion del blob lo encuentra. K-111 (orden de carga sphal
+# /vendor/lib) se conserva: el shim debe estar en el ns del blob antes de
+# reubicarlo.
+LOCAL_LDFLAGS += -Wl,-z,global
 LOCAL_PROPRIETARY_MODULE := true
 include $(BUILD_SHARED_LIBRARY)
 
