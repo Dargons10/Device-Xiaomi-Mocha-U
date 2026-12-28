@@ -1,8 +1,8 @@
 diff --git a/server/BandwidthController.cpp b/server/BandwidthController.cpp
-index 8dba75a5..a1d109c6 100644
+index 438dbb8d..dc7f036f 100644
 --- a/server/BandwidthController.cpp
 +++ b/server/BandwidthController.cpp
-@@ -216,11 +216,11 @@ std::vector<std::string> getBasicAccountingCommands() {
+@@ -215,11 +215,11 @@ std::vector<std::string> getBasicAccountingCommands() {
              StringPrintf("-A bw_INPUT -j MARK --or-mark 0x%x", uidBillingMask),
              "-A bw_OUTPUT -j bw_global_alert",
              "-A bw_costly_shared -j bw_penalty_box",
@@ -16,7 +16,7 @@ index 8dba75a5..a1d109c6 100644
              "COMMIT",
  
              "*raw",
-@@ -239,7 +239,7 @@ std::vector<std::string> getBasicAccountingCommands() {
+@@ -238,7 +238,7 @@ std::vector<std::string> getBasicAccountingCommands() {
              //
              // Hence we will never double count and additional corrections are not needed.
              // We can simply take the sum of base and stacked (+20B/pkt) interface counts.
@@ -25,7 +25,7 @@ index 8dba75a5..a1d109c6 100644
              "COMMIT",
  
              "*mangle",
-@@ -252,7 +252,7 @@ std::vector<std::string> getBasicAccountingCommands() {
+@@ -251,7 +251,7 @@ std::vector<std::string> getBasicAccountingCommands() {
              // This is egress interface accounting: we account 464xlat traffic only on
              // the clat interface (as offloaded packets never hit base interface's ip6tables)
              // and later sum base and stacked with overhead (+20B/pkt) in higher layers
@@ -35,10 +35,10 @@ index 8dba75a5..a1d109c6 100644
      // clang-format on
      return ipt_basic_accounting_commands;
 diff --git a/server/NetworkController.cpp b/server/NetworkController.cpp
-index 5f0a40c1..bf591e14 100644
+index ff4d7f7f..cc6060b3 100644
 --- a/server/NetworkController.cpp
 +++ b/server/NetworkController.cpp
-@@ -386,6 +386,22 @@ int NetworkController::createPhysicalNetworkLocked(unsigned netId, Permission pe
+@@ -402,6 +402,22 @@ int NetworkController::createPhysicalNetworkLocked(unsigned netId, Permission pe
      }
  
      if (isValidNetworkLocked(netId)) {
@@ -61,7 +61,7 @@ index 5f0a40c1..bf591e14 100644
          ALOGE("duplicate netId %u", netId);
          return -EEXIST;
      }
-@@ -404,6 +420,34 @@ int NetworkController::createPhysicalNetworkLocked(unsigned netId, Permission pe
+@@ -420,6 +436,37 @@ int NetworkController::createPhysicalNetworkLocked(unsigned netId, Permission pe
      return 0;
  }
  
@@ -80,10 +80,13 @@ index 5f0a40c1..bf591e14 100644
 + * pero se queda SIN rutas: Wi-FI permanece "Obteniendo IP" y el framework la abandona ("Guardado").
 + * Con ensureNetworkLocked() la red fisica se crea por adelantado con PERMISSION_NONE; cuando el
 + * framework llama despues a networkCreate(), createPhysicalNetworkLocked() la adopta y le aplica el
-+ * permiso que corresponda en vez de fallar con -EEXIST. */
++ * permiso que corresponda en vez de fallar con -EEXIST.
++ * Re-port A14: createPhysicalNetworkLocked gano el parametro 'local' (se usa false: las redes
++ * fisicas del framework llegan con local=false y la via de adopcion solo actualiza el permiso).
++ * El unico llamador es modifyRoute(), que ya llama aqui por netId (hunk aplicado). */
 +int NetworkController::ensureNetworkLocked(unsigned netId) {
 +    if (isValidNetworkLocked(netId)) return 0;
-+    int ret = createPhysicalNetworkLocked(netId, PERMISSION_NONE);
++    int ret = createPhysicalNetworkLocked(netId, PERMISSION_NONE, /*local=*/false);
 +    if (ret) {
 +        ALOGE("no se pudo crear por adelantado el netId %u: %s", netId, strerror(-ret));
 +        return ret;
@@ -93,10 +96,10 @@ index 5f0a40c1..bf591e14 100644
 +    return 0;
 +}
 +
- int NetworkController::createPhysicalNetwork(unsigned netId, Permission permission) {
+ int NetworkController::createPhysicalNetwork(unsigned netId, Permission permission, bool local) {
      ScopedWLock lock(mRWLock);
-     return createPhysicalNetworkLocked(netId, permission);
-@@ -497,6 +541,7 @@ int NetworkController::destroyNetwork(unsigned netId) {
+     return createPhysicalNetworkLocked(netId, permission, local);
+@@ -513,6 +560,7 @@ int NetworkController::destroyNetwork(unsigned netId) {
              }
          }
      }
@@ -104,7 +107,7 @@ index 5f0a40c1..bf591e14 100644
      mNetworks.erase(netId);
      delete network;
  
-@@ -516,13 +561,17 @@ int NetworkController::destroyNetwork(unsigned netId) {
+@@ -532,13 +580,17 @@ int NetworkController::destroyNetwork(unsigned netId) {
  int NetworkController::addInterfaceToNetwork(unsigned netId, const char* interface) {
      ScopedWLock lock(mRWLock);
  
@@ -126,7 +129,7 @@ index 5f0a40c1..bf591e14 100644
          ALOGE("interface %s already assigned to netId %u", interface, existingNetId);
          return -EBUSY;
      }
-@@ -890,20 +939,41 @@ int NetworkController::checkUserNetworkAccessLocked(uid_t uid, unsigned netId) c
+@@ -951,20 +1003,41 @@ int NetworkController::checkUserNetworkAccessLocked(uid_t uid, unsigned netId) c
  int NetworkController::modifyRoute(unsigned netId, const char* interface, const char* destination,
                                     const char* nexthop, enum RouteOperation op, bool legacy,
                                     uid_t uid, int mtu) {
@@ -180,23 +183,23 @@ index 5f0a40c1..bf591e14 100644
  
      RouteController::TableType tableType;
 diff --git a/server/NetworkController.h b/server/NetworkController.h
-index e9ef0912..b04e00a8 100644
+index 4d1e241d..c92dc0be 100644
 --- a/server/NetworkController.h
 +++ b/server/NetworkController.h
-@@ -167,6 +167,12 @@ public:
-     int checkUserNetworkAccessLocked(uid_t uid, unsigned netId) const;
-     [[nodiscard]] int createPhysicalNetworkLocked(unsigned netId, Permission permission);
+@@ -171,6 +171,12 @@ public:
+     [[nodiscard]] int createPhysicalNetworkLocked(unsigned netId, Permission permission,
+                                                   bool local);
  
 +    /* MOCHA-A13 (28-11): crea la red fisica si todavia no existe, para que el orden del
 +     * framework de A13 no importe (ver comentario en NetworkController.cpp). Marca el netId en
 +     * mDeferredNetIds para que el networkCreate() posterior del framework se acepte en lugar de
-+     * devolver -EEXIST. */
++     * devolver -EEXIST.  Re-port A14: createPhysicalNetworkLocked gano el parametro 'local'. */
 +    int ensureNetworkLocked(unsigned netId);
 +
      [[nodiscard]] int modifyRoute(unsigned netId, const char* interface, const char* destination,
                                    const char* nexthop, RouteOperation op, bool legacy, uid_t uid,
                                    int mtu);
-@@ -189,6 +195,9 @@ public:
+@@ -194,6 +200,9 @@ public:
      // interface in question might already have been removed from the network.
      // An interface is added to this map when it is added to a network and removed from this map
      // when its network is destroyed.
@@ -257,50 +260,59 @@ index 3025d8cd..4f11d8f2 100644
          "-A st_clear_detect -m connmark --mark 0x2000000/0x2000000 -j REJECT",
          "-A st_clear_detect -m connmark --mark 0x1000000/0x1000000 -j RETURN",
 diff --git a/server/WakeupController.cpp b/server/WakeupController.cpp
-index eb36291c..63763681 100644
+index be9c9e06..bab9fb4e 100644
 --- a/server/WakeupController.cpp
 +++ b/server/WakeupController.cpp
-@@ -208,11 +208,11 @@ Status WakeupController::execIptables(const std::string& action, const std::stri
-     // Max log message rate in packets/second
-     constexpr int kRateLimit = 10;
+@@ -205,14 +205,20 @@ Status WakeupController::execIptables(const std::string& action, const std::stri
+                                       const std::string& prefix, uint32_t mark, uint32_t mask) {
+     // NFLOG messages to batch before releasing to userspace
+     constexpr int kBatch = 8;
++    // mocha (A13->A14): se quita '--nflog-group %d' y su argumento (NetlinkManager::
++    // NFLOG_WAKEUP_GROUP=3).  La cadena 20.0 ya lo hacia asi y A13 construyo y arco con el;
++    // la razon exacta no quedo documentada, se conserva el cambio tal cual.  Efecto: la regla
++    // usa el grupo por defecto (0) mientras el controlador sigue suscrito al 3 (igual que en
++    // A13): el wakeup controller queda mudo pero netd no falla al instalar la regla.
++    // Re-port A14: el formato de A14 trae mark/limit delante de -j NFLOG y '--limit 10/s' fijo.
      const char kFormat[] =
--        "*mangle\n%s %s -i %s -j NFLOG --nflog-prefix %s --nflog-group %d --nflog-threshold %d"
-+        "*mangle\n%s %s -i %s -j NFLOG --nflog-prefix %s --nflog-threshold %d"
-         " -m mark --mark 0x%08x/0x%08x -m limit --limit %d/s\nCOMMIT\n";
-     const auto cmd = StringPrintf(
-             kFormat, action.c_str(), WakeupController::LOCAL_MANGLE_INPUT, ifName.c_str(),
--            prefix.c_str(), NetlinkManager::NFLOG_WAKEUP_GROUP, kBatch, mark, mask, kRateLimit);
-+            prefix.c_str(), kBatch, mark, mask, kRateLimit);
+         "*mangle\n"
+         "%s %s -i %s -m mark --mark 0x%08x/0x%08x -m limit --limit 10/s"
+-        " -j NFLOG --nflog-prefix %s --nflog-group %d --nflog-threshold %d\n"
++        " -j NFLOG --nflog-prefix %s --nflog-threshold %d\n"
+         "COMMIT\n";
+     const auto cmd = StringPrintf(kFormat,
+             action.c_str(), WakeupController::LOCAL_MANGLE_INPUT, ifName.c_str(), mark, mask,
+-            prefix.c_str(), NetlinkManager::NFLOG_WAKEUP_GROUP, kBatch);
++            prefix.c_str(), kBatch);
  
      std::string out;
      auto rv = mIptables->execute(V4V6, cmd, &out);
 diff --git a/server/WakeupControllerTest.cpp b/server/WakeupControllerTest.cpp
-index ff99b987..84f0eb66 100644
+index 6ef49005..d1bab055 100644
 --- a/server/WakeupControllerTest.cpp
 +++ b/server/WakeupControllerTest.cpp
-@@ -288,7 +288,7 @@ TEST_F(WakeupControllerTest, addInterface) {
-     const uint32_t kMask = 0x0F0F0F0F;
-     const char kExpected[] =
-         "*mangle\n-A wakeupctrl_mangle_INPUT -i test:prefix"
--        " -j NFLOG --nflog-prefix wlan8 --nflog-group 3 --nflog-threshold 8"
-+        " -j NFLOG --nflog-prefix wlan8 --nflog-threshold 8"
-         " -m mark --mark 0x12345678/0x0f0f0f0f -m limit --limit 10/s\nCOMMIT\n";
+@@ -290,7 +290,7 @@ TEST_F(WakeupControllerTest, addInterface) {
+         "*mangle\n"
+         "-A wakeupctrl_mangle_INPUT -i test:prefix"
+         " -m mark --mark 0x12345678/0x0f0f0f0f -m limit --limit 10/s"
+-        " -j NFLOG --nflog-prefix wlan8 --nflog-group 3 --nflog-threshold 8\n"
++        " -j NFLOG --nflog-prefix wlan8 --nflog-threshold 8\n"
+         "COMMIT\n";
      EXPECT_CALL(mIptables, execute(V4V6, kExpected, _)).WillOnce(Return(0));
      EXPECT_OK(mController.addInterface(kPrefix, kIfName, kMark, kMask));
-@@ -301,7 +301,7 @@ TEST_F(WakeupControllerTest, delInterface) {
-     const uint32_t kMask = 0xF0F0F0F0;
-     const char kExpected[] =
-         "*mangle\n-D wakeupctrl_mangle_INPUT -i test:prefix"
--        " -j NFLOG --nflog-prefix wlan8 --nflog-group 3 --nflog-threshold 8"
-+        " -j NFLOG --nflog-prefix wlan8 --nflog-threshold 8"
-         " -m mark --mark 0x12345678/0xf0f0f0f0 -m limit --limit 10/s\nCOMMIT\n";
+@@ -305,7 +305,7 @@ TEST_F(WakeupControllerTest, delInterface) {
+         "*mangle\n"
+         "-D wakeupctrl_mangle_INPUT -i test:prefix"
+         " -m mark --mark 0x12345678/0xf0f0f0f0 -m limit --limit 10/s"
+-        " -j NFLOG --nflog-prefix wlan8 --nflog-group 3 --nflog-threshold 8\n"
++        " -j NFLOG --nflog-prefix wlan8 --nflog-threshold 8\n"
+         "COMMIT\n";
      EXPECT_CALL(mIptables, execute(V4V6, kExpected, _)).WillOnce(Return(0));
      EXPECT_OK(mController.delInterface(kPrefix, kIfName, kMark, kMask));
 diff --git a/server/main.cpp b/server/main.cpp
-index 0e81d4e5..e0862c63 100644
+index b0c5406d..1bc0693b 100644
 --- a/server/main.cpp
 +++ b/server/main.cpp
-@@ -127,16 +127,19 @@ int main() {
+@@ -138,16 +138,21 @@ int main() {
      }
  
      std::string cg2_path;
@@ -308,7 +320,9 @@ index 0e81d4e5..e0862c63 100644
 +    // mata aqui con exit(1) y, como netd.rc declara "onrestart restart zygote", el arranque
 +    // del framework se corta para siempre (zygote relanzado en bucle). Se degrada a aviso:
 +    // libnetd_updatable solo marca el socket de netd en un cgroup v2, prescincible aqui.
-     if (!CgroupGetControllerPath(CGROUPV2_CONTROLLER_NAME, &cg2_path)) {
++    // Re-port A14: la constante se renombro a CGROUPV2_HIERARCHY_NAME; al omitirse
++    // libnetd_updatable_init se evita tambien el abort() de NetdUpdatable.cpp (doc 04 §2).
+     if (!CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cg2_path)) {
 -        ALOGE("Failed to find cgroup v2 root %s", strerror(errno));
 -        exit(1);
 -    }

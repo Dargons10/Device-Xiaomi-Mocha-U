@@ -1,0 +1,75 @@
+diff --git a/netbpfload/netbpfload.mainline.rc b/netbpfload/netbpfload.mainline.rc
+index 0ac5de8b97..2ba58cc113 100644
+--- a/netbpfload/netbpfload.mainline.rc
++++ b/netbpfload/netbpfload.mainline.rc
+@@ -4,5 +4,7 @@ service bpfloader /apex/com.android.tethering/bin/netbpfload
+     user root
+     rlimit memlock 1073741824 1073741824
+     oneshot
+-    reboot_on_failure reboot,bpfloader-failed
++    # MOCHA: fuera 'reboot_on_failure reboot,bpfloader-failed' (bootloop en kernel
++    # 3.10; el servicio no se arranca — ver netbpfload.rc —, esto es defensa en
++    # profundidad para la copia del APEX com.android.tethering).
+     override
+diff --git a/netbpfload/netbpfload.rc b/netbpfload/netbpfload.rc
+index 14181dc6fc..944312e0e2 100644
+--- a/netbpfload/netbpfload.rc
++++ b/netbpfload/netbpfload.rc
+@@ -14,8 +14,17 @@
+ # stuff) and we absolutely want to be before netd and the system boot slot is
+ # considered to have booted successfully.
+ #
+-on load_bpf_programs
+-    exec_start bpfloader
++# MOCHA-A13/A14 (Tegra K1, kernel 3.10): netbpfload NO se ejecuta. Este kernel no
++# tiene la syscall bpf() (ENOSYS) ni bpffs en /sys/fs/bpf: createSysFsBpfSubDir()
++# falla y netbpfload sale con != 0; con 'reboot_on_failure reboot,bpfloader-failed'
++# eso es un bootloop garantizado (init -> trigger_shutdown). Mismo criterio que
++# A13 (que publicaba la propiedad desde bpfloader.rc): se neutraliza el arranque
++# del servicio y la espera de 'bpf.progs_loaded' se tolera en
++# bpf/WaitForProgsLoaded.h (sin bpffs, retorno inmediato). Consumidores:
++# gpuservice (GpuWork ya guarda con /sys/fs/bpf; GpuMem chequea isValid()) y netd
++# (BpfHandler guarda igual; ademas system/netd/server/main.cpp omita
++# libnetd_updatable_init sin cgroup v2). Ver doc 04 §1 de la auditoria.
++# El trigger 'load_bpf_programs' de init.rc queda sin accion (inofensivo).
+ 
+ service bpfloader /system/bin/netbpfload
+     # netbpfload will do network bpf loading, then execute /system/bin/bpfloader
+@@ -81,6 +90,7 @@ service bpfloader /system/bin/netbpfload
+     #    'cannot prove return value is 0 or 1' or 'unsupported / unknown operation / helper',
+     #    'invalid bpf_context access', etc.
+     #
+-    reboot_on_failure reboot,bpfloader-failed
++    # MOCHA: fuera 'reboot_on_failure reboot,bpfloader-failed' (bootloop en kernel
++    # 3.10; el servicio ya no se arranca, esto es defensa en profundidad).
+     # we're not really updatable, but want to be able to load bpf programs shipped in apexes
+     updatable
+diff --git a/staticlibs/native/bpf_headers/include/bpf/WaitForProgsLoaded.h b/staticlibs/native/bpf_headers/include/bpf/WaitForProgsLoaded.h
+index bc4168eed4..f32abfab35 100644
+--- a/staticlibs/native/bpf_headers/include/bpf/WaitForProgsLoaded.h
++++ b/staticlibs/native/bpf_headers/include/bpf/WaitForProgsLoaded.h
+@@ -18,6 +18,7 @@
+ #pragma once
+ 
+ #include <log/log.h>
++#include <unistd.h>
+ 
+ #include <android-base/properties.h>
+ 
+@@ -26,6 +27,16 @@ namespace bpf {
+ 
+ // Wait for bpfloader to load BPF programs.
+ static inline void waitForProgsLoaded() {
++    // MOCHA-A13/A14 (Tegra K1, kernel 3.10): no hay syscall bpf() ni bpffs; netbpfload
++    // no se ejecuta (parche a netbpfload.rc) y bpf.progs_loaded no se publica (en A14
++    // init no tiene set_prop para esa propiedad). Sin esta guarda, gpuservice
++    // (GpuWork/GpuMem) y netd (BpfHandler) se quedan colgados aqui para siempre.
++    // Mismo criterio que A13 (que publicaba la propiedad desde bpfloader.rc): en un
++    // kernel sin BPF, nadie espera. Doc 04 §1 de la auditoria.
++    if (access("/sys/fs/bpf", F_OK) != 0) {
++        ALOGW("MOCHA: sin bpffs en /sys/fs/bpf; se omite la espera de bpf.progs_loaded");
++        return;
++    }
+     // infinite loop until success with 5/10/20/40/60/60/60... delay
+     for (int delay = 5;; delay *= 2) {
+         if (delay > 60) delay = 60;

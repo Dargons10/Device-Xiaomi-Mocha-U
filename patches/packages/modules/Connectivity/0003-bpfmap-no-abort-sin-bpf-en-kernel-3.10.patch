@@ -1,0 +1,20 @@
+diff --git a/staticlibs/native/bpf_headers/include/bpf/BpfMap.h b/staticlibs/native/bpf_headers/include/bpf/BpfMap.h
+index 1037bebf29..7da00b8920 100644
+--- a/staticlibs/native/bpf_headers/include/bpf/BpfMap.h
++++ b/staticlibs/native/bpf_headers/include/bpf/BpfMap.h
+@@ -60,7 +60,14 @@ class BpfMapRO {
+ 
+   protected:
+     void abortOnMismatch(bool writable) const {
+-        if (!mMapFd.ok()) abort();
++        // MOCHA-A13 (Tegra K1, kernel 3.10): aqui no hay syscall bpf() ni bpffs, asi que
++        // mapRetrieve() de SIEMPRE falla. AOSP aborta (SIGABRT) y tumba al llamador: en el
++        // arranque mataba system_server (libmeminfo Debug.getGpuTotalUsageKb) y gpuservice,
++        // reiniciando zygote en bucle. El propio AOSP lo reconoce en init() ("Normally we
++        // should return an error here instead of calling abort"). Se deja el objeto invalido
++        // y los llamadores usan isValid(), que ya comprueban (sysmeminfo.cpp, GpuWork.cpp,
++        // GpuMem.cpp). Port del parche A13 frameworks/libs/net/0001 (doc 03 §7).
++        if (!mMapFd.ok()) return;
+         if (isAtLeastKernelVersion(4, 14, 0)) {
+             int flags = bpfGetFdMapFlags(mMapFd);
+             if (flags < 0) abort();

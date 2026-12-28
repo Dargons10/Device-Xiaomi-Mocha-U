@@ -1,0 +1,21 @@
+diff --git a/DnsProxyListener.cpp b/DnsProxyListener.cpp
+index 8064aef7..55d8b43e 100644
+--- a/DnsProxyListener.cpp
++++ b/DnsProxyListener.cpp
+@@ -691,7 +691,15 @@ IsUidBlockedFn resolveIsUidNetworkingBlockedFn() {
+     const int ret = (*ADnsHelper_init)();
+     if (ret) {
+         LOG(ERROR) << __func__ << ": ADnsHelper_init failed " << strerror(-ret);
+-        abort();
++        /* MOCHA-A14 (entrada 55): el kernel 3.10 de mocha NO tiene el syscall
++         * bpf() (llego en 3.14), asi que ADnsHelper_init (dns_helper del apex
++         * tethering) devuelve -ENOSYS medido en el boot #10 seis veces
++         * ("resolveIsUidNetworkingBlockedFn: ADnsHelper_init failed Function
++         * not implemented") y el abort() de AOSP dejaba netd en crash-loop
++         * (signal 6 cada ~3-9s; tombstone_48: DnsProxyListener ctor+1112).
++         * isUidNetworkingBlocked() ya tolera nullptr (devuelve false = sin
++         * bloqueo DNS por uid): degradar es seguro y deja viva la pila de red. */
++        return nullptr;
+     }
+ 
+     IsUidBlockedFn f =

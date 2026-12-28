@@ -1,0 +1,49 @@
+diff --git a/netd/BpfHandler.cpp b/netd/BpfHandler.cpp
+index 2252e07fc9..0a8abfcc46 100644
+--- a/netd/BpfHandler.cpp
++++ b/netd/BpfHandler.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <linux/bpf.h>
+ #include <inttypes.h>
++#include <unistd.h>
+ 
+ #include <android-base/unique_fd.h>
+ #include <android-modules-utils/sdk_level.h>
+@@ -160,6 +161,17 @@ Status BpfHandler::init(const char* cg2_path) {
+     android::bpf::waitForProgsLoaded();
+     ALOGI("BPF programs are loaded");
+ 
++    // MOCHA-A13/A14 (Tegra K1, kernel 3.10): si no hay bpf()/bpffs no hay programas
++    // pinificados ni cgroup v2: en vez de devolver un error (que en NetdUpdatable
++    // significaba abort()), se trata BPF como desactivado: los mapas quedan invalidos
++    // y tagSocket/untagSocket degradan a -EPERM con sus guardas isValid(). Doc 04 §2.
++    // (En mocha system/netd/server/main.cpp ya omite libnetd_updatable_init al no
++    // haber cgroup v2; esto es defensa en profundidad.)
++    if (access("/sys/fs/bpf", F_OK) != 0) {
++        ALOGW("MOCHA: sin bpffs (/sys/fs/bpf); trazado BPF desactivado, netd continua sin el");
++        return netdutils::status::ok;
++    }
++
+     RETURN_IF_NOT_OK(initPrograms(cg2_path));
+     RETURN_IF_NOT_OK(initMaps());
+ 
+diff --git a/netd/NetdUpdatable.cpp b/netd/NetdUpdatable.cpp
+index 3b15916398..3dd06e0275 100644
+--- a/netd/NetdUpdatable.cpp
++++ b/netd/NetdUpdatable.cpp
+@@ -31,8 +31,12 @@ int libnetd_updatable_init(const char* cg2_path) {
+ 
+     android::netdutils::Status ret = sBpfHandler.init(cg2_path);
+     if (!android::netdutils::isOk(ret)) {
+-        LOG(ERROR) << __func__ << ": Failed: (" << ret.code() << ") " << ret.msg();
+-        abort();
++        // MOCHA-A13/A14: fuera abort() — el SIGABRT dejaba tombstone y ademas init
++        // relanza netd en bucle (netd.rc trae 'onrestart restart zygote'). Se reporta
++        // el error y decide el llamador (main.cpp de system/netd, que en mocha ya omite
++        // esta llamada al no haber cgroup v2). Doc 04 §2 de la auditoria.
++        LOG(ERROR) << __func__ << ": Failed (no fatal aqui): (" << ret.code() << ") " << ret.msg();
++        return 1;
+     }
+     return 0;
+ }
