@@ -1,0 +1,22 @@
+diff --git a/Android.bp b/Android.bp
+index 8bb7993..d43fbf9 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -23,7 +23,16 @@ android_app {
+     platform_apis: true,
+     privileged: true,
+ 
+-    jni_libs: ["libfmjni"],
++    // MOCHA-A14 (Fase 4, iteración 4): se retira la JNI genérica de AOSP.
++    // En A13 el guard BOARD_HAVE_BCM_FM=true de jni/fmr/Android.mk saltaba
++    // esa JNI y la app emparejaba con la libfmjni de Broadcom
++    // (hardware/broadcom/fm/libfmjni, módulo make), que instala
++    // /system/lib/libfmjni.so (PRODUCT_PACKAGES en mocha.mk). El bp de
++    // soong no puede leer BOARD_HAVE_BCM_FM y exportar el namespace
++    // jni/fmr a kati choca por nombre con la de Broadcom. FmNative hace
++    // System.loadLibrary("fmjni") (FmNative.java:24) y la resuelve en
++    // /system/lib; los métodos native son idénticos 20.0 vs 21.0 (diff
++    // medido 2026-12-14): emparejamiento JNI conservado.
+ 
+     required: [
+         "privapp_whitelist_com.android.fmradio.xml",
