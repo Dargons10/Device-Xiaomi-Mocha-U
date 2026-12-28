@@ -1,0 +1,30 @@
+diff --git a/core/binary.mk b/core/binary.mk
+index 511452ceec..e4ae77e038 100644
+--- a/core/binary.mk
++++ b/core/binary.mk
+@@ -1338,6 +1338,25 @@ else
+ my_link_type := native:platform
+ my_warn_types := $(my_warn_ndk_types)
+ my_allowed_types := $(my_allowed_ndk_types) native:platform native:platform_vndk
++# MOCHA-A14 (Fase 4, iteración 6): escape legacy "sin VNDK" — completa al
++# parche 0002 (local_vendor_product.mk). Con BOARD_VNDK_VERSION sin definir
++# (mocha: Tegra K1, kernel 3.10, vendor-in-system) 0002 deja los módulos
++# make en native:platform (semántica A13), pero las libs SOONG marcadas
++# vendor/proprietary conservan su tipo native:vendor y el check de platform
++# rechazaba el link: libwifi-hal (proprietary:true en
++# frameworks/opt/net/wifi/libwifi_hal/Android.bp:210) y libtinycompress
++# (vendor:true en external/tinycompress/Android.bp:25) → 4 errores
++# (audio.primary.tegra, android.hardware.wifi@1.0-service y -lazy y -tests;
++# log build-21.0-20261214-1126.log). En A13 el escape de local_vndk.mk
++# dropeaba TODAS las restricciones para este tipo de device y esos links
++# pasaban. En un device de imagen única (sin partición vendor real) la
++# frontera platform/vendor es cosmética (misma partición /system), así que
++# se añaden los tipos vendor/product/vndk al conjunto permitido SOLO cuando
++# BOARD_VNDK_VERSION está vacío. Los installs NO cambian: las libs siguen en
++# system/vendor/lib (layout A13), sin riesgo de namespace/dlopen en runtime.
++ifeq ($(BOARD_VNDK_VERSION),)
++my_allowed_types += native:vendor native:vndk native:vndk_private native:product
++endif
+ endif
+ 
+ my_link_deps := $(addprefix STATIC_LIBRARIES:,$(my_whole_static_libraries) $(my_static_libraries))

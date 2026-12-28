@@ -1,0 +1,35 @@
+diff --git a/core/local_vendor_product.mk b/core/local_vendor_product.mk
+index 75982cd238..357a73c9f5 100644
+--- a/core/local_vendor_product.mk
++++ b/core/local_vendor_product.mk
+@@ -1,3 +1,25 @@
++# MOCHA-A14 (Fase 4, iteración 5): escape legacy "sin VNDK" — restaura la
++# semántica A13. En 20.0, build/make/core/local_vndk.mk (eliminado en A14) los
++# módulos vendor/odm/oem/proprietary recibían LOCAL_USE_VNDK:=true, pero con
++# BOARD_VNDK_VERSION sin definir se dropeaban TODAS las restricciones
++# ("If we're not using the VNDK, drop all restrictions"). mocha (Tegra K1,
++# kernel 3.10, vendor-in-system sin partición vendor; TARGET_COPY_OUT_VENDOR=
++# system/vendor vía board_config.mk:663-664) NO define BOARD_VNDK_VERSION: en
++# A13 sus módulos con path/flag vendor caían a native:platform (link permisivo
++# {ndk, platform, platform_vndk}, deps sin sufijo .vendor, sin
++# -D__ANDROID_VENDOR__). El fichero A14 los marca LOCAL_IN_VENDOR sin escape
++# → module-in-vendor-or-product=true → native:vendor (solo
++# {vendor, vndk, platform_vndk}) + resolución SPLIT_VENDOR de deps (libgui →
++# libgui.vendor vndk_private) → 4 errores de link en el DT (audio.primary
++# .tegra, camera.tegra, libmocha_camera, libmocha_sensor_shim; log
++# build-21.0-20261214-1118.log). Este guard reproduce la semántica A13
++# exacta para devices sin BOARD_VNDK_VERSION; los devices Treble (con
++# BOARD_VNDK_VERSION definido) mantienen el comportamiento A14 íntegro.
++# Evidencia: bitácora entrada 19.
++ifeq ($(BOARD_VNDK_VERSION),)
++  # Legacy sin VNDK: no se marca LOCAL_IN_VENDOR/LOCAL_IN_PRODUCT (A13 lo
++  # dropeaba todo). El resto del fichero queda inerte para este device.
++else
+ # LOCAL_USE_VNDK is not the variable which set by module directly, but there are some modules do so.
+ # Set those as LOCAL_IN_VENDOR to make those modules work as expected.
+ ifeq (true,$(LOCAL_USE_VNDK))
+@@ -20,3 +42,4 @@ ifndef LOCAL_SDK_VERSION
+   endif
+ endif
+ endif
++endif
