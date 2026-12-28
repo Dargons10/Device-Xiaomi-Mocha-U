@@ -1,0 +1,26 @@
+# MOCHA-A14 (K-110, entrada 64): dominio dedicado para mocha-rndis-ip.sh
+# (IP estatica en rndis0 -> canal adb USB-Ethernet: adbd es solo-TCP porque el
+# f_fs de kernel 3.10 no tiene AIO, medido MOCHA-A13; ver
+# packages/modules/adb/daemon/main.cpp:239).
+# Plantilla funcional: screen_log (screen_log.te, entrada 48) -- script con
+# shebang ejecutado DIRECTAMENTE por init con init_daemon_domain; init NO
+# puede transicionar al dominio shell (medido boot #7).
+# PERMISSIVE en fase de depuracion: ifconfig necesita net_admin + ioctls de
+# socket que aun no estan enumerados; permissive permite que funcione y
+# registra los AVCs para afinar las reglas despues (endurecer cuando el
+# sistema arranque). Comentarios en .te solo con # (regla entrada 55:
+# /* */ rompe checkpolicy, medido build 20261215-191140).
+type mocha_rndis_ip, domain;
+type mocha_rndis_ip_exec, exec_type, file_type;
+init_daemon_domain(mocha_rndis_ip)
+permissive mocha_rndis_ip;
+
+# Intérprete del shebang: mismo patrón que screen_log/bt_loader (not_full_treble:
+# mocha es legacy, la regla aplica).
+not_full_treble(`allow mocha_rndis_ip shell_exec:file rx_file_perms;')
+
+# ifconfig y sleep son symlinks a toybox (toolbox_exec), medido en APP ro.
+allow mocha_rndis_ip toolbox_exec:file rx_file_perms;
+
+# Traza del resultado hacia /dev/kmsg (visible en /cache/boot_log.txt).
+allow mocha_rndis_ip kmsg_device:chr_file write;

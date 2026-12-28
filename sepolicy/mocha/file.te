@@ -38,7 +38,12 @@ type gpu_freq_device, dev_type;
 # Broadcom (brcm_bt_drv), lo abre el HAL (hal_bluetooth_default) para comunicarse
 # con el chip. Quedaba en u:object_r:device:s0 (genérico, sin entry en file_contexts):
 # type dedicado + allow en hal_bluetooth_extra.te. Denial medido 2026-12-08 20:11.
-type bt_device, dev_type;
+# MOCHA-A14 (Fase 4): se retira la declaración `type bt_device, dev_type;` —
+# A14 ya lo declara en plataforma (system/sepolicy/public/device.te:10,
+# atributos idénticos) y la duplicación reventaba checkpolicy con
+# 'Duplicate declaration of type' (vendor_sepolicy.cil.raw; log
+# build-21.0-20261214-1138). El allow de hal_bluetooth_extra.te y la etiqueta
+# file_contexts (/dev/brcm_bt_drv) quedan igual.
 
 # Ronda F11 (ciclo 2 enforcing): tipos medidos en /cache/boot_log.txt del
 # boot colgado 2026-12-08 16:26 (512 denials).
@@ -53,3 +58,19 @@ type vendor_esrd_prop, property_type;
 # Ronda F12 — tipo de propiedad para persist.service.bdroid.bdaddr (MAC BT generada/leída
 # por bt_loader.sh y conn_init; ver property_contexts).
 type vendor_bdaddr_prop, property_type;
+
+# MOCHA-A14 (K-114, Fase 5 / boot #20): firmware GPU/VIC de Tegra (GK20A /
+# Tegra124).  Medido en /cache/boot_log.txt del boot #20:
+#   hal_graphics_composer_default  denied { read }  sobre vic03_ucode.bin /
+#     gpmu_ucode.bin / fecs.bin / NETB_img.bin  (caian en system_file /
+#     vendor_file por no estar etiquetadas).
+# -> libEGL_tegra no puede cargar el firmware -> la GPU no inicializa ->
+#    eglInitialize devuelve EGL_NOT_INITIALIZED -> SurfaceFlinger muere con
+#    SIGSEGV en egl_display_t::initialize (strstr sobre
+#    disp.queryString.extensions, que queda SIN rellenar cuando eglInitialize
+#    falla) -> SF en crash-loop y boot_completed=0.
+# El tipo NO puede reutilizar vendor_firmware_gpu_file (declarado en
+# sepolicy/common/vendor/file.te, directorio NO plano -> NO compilado; ver la
+# cabecera de este fichero), asi que se declara aqui, en un dir plano de
+# BOARD_VENDOR_SEPOLICY_DIRS.  mocha (A13/A14)
+type tegra_gpu_firmware_file, file_type, vendor_file_type;

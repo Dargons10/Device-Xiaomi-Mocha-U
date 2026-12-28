@@ -7,6 +7,17 @@
 # instalado -> root_file_contexts, enlazado desde initfiles/Android.mk.
 #
 # Aquí van las etiquetas de rutas de /vendor y /system normales.
+#
+# MOCHA-A14 (Fase 3, doc 07 §2): la premisa "los directorios de
+# BOARD_VENDOR_SEPOLICY_DIRS no llegan a ese merge" era de la era Make (A12/A13).
+# En A14 el merge es Soong: system/sepolicy/Android.mk hace
+# `device_fc_files += <vendor_file_contexts>` y file_contexts.bin = plat + local
+# + device (checkfc -> fc_sort -> sefcontext_compile), asi que las etiquetas del
+# DT SI llegan. Por eso las entradas de la RAIZ y de los binarios HAL que vivian
+# en root_file_contexts (canal LOCAL_FILE_CONTEXTS, retirado en A14) se
+# migraron al final de este fichero. Medida A13 (BoardConfig, 2026-10-29): las
+# etiquetas de este fichero ya salían en vendor_file_contexts staged y en
+# file_contexts.bin.
 
 #
 # NODOS DE CÁMARA (F8: 0 cámaras).
@@ -140,8 +151,272 @@
 /vendor/bin/hw/android\.hardware\.drm@1\.3-service\.widevine		u:object_r:hal_drm_widevine_exec:s0
 /vendor/bin/hw/android\.hardware\.drm@1\.4-service\.clearkey		u:object_r:hal_drm_clearkey_exec:s0
 # Ronda F12 — stack BT/comms: las etiquetas de los binarios (bt_loader.sh,
-# conn_init, brcm-uim-sysfs) se hornean vía root_file_contexts (canal
-# LOCAL_FILE_CONTEXTS del módulo initfiles). NO duplicarlas aquí: checkfc
-# rechaza "Multiple same specifications" y el build muere en file_contexts.bin
-# (medido 2026-12-08 18:05). dnsmasq ya viene etiquetado por AOSP
-# private/file_contexts:302; su transición init->dnsmasq vive en dns_masq.te.
+# conn_init, brcm-uim-sysfs) se horneaban vía root_file_contexts (canal
+# LOCAL_FILE_CONTEXTS del módulo initfiles). MOCHA-A14: ese canal ya no existe;
+# las entradas se migraron al final de este fichero (bloque MOCHA-A14).
+# Sigue vigente la regla: NO duplicar la MISMA especificación (misma ruta +
+# mismo tipo) en dos ficheros: checkfc rechaza "Multiple same specifications"
+# y el build muere en file_contexts.bin (medido 2026-12-08 18:05). dnsmasq ya
+# viene etiquetado por AOSP private/file_contexts:302; su transición
+# init->dnsmasq vive en dns_masq.te.
+
+# ==== MOCHA-A14 (Fase 3, doc 07 §2): migración de root_file_contexts =========
+# El canal LOCAL_FILE_CONTEXTS (initfiles/Android.mk -> root_file_contexts) no
+# existe en A14; en su lugar los file_contexts de los directorios leaf de
+# BOARD_VENDOR_SEPOLICY_DIRS (sepolicy/mocha incluido) llegan a file_contexts.bin
+# por la via Soong (system/sepolicy/Android.mk: device_fc_files +=
+# vendor_file_contexts -> checkfc -> fc_sort -> sefcontext_compile).
+#
+# Criterio de las rutas: en A13 se midieron DOS formatos conviviendo —
+#   * los rc del DT execan los HAL como /vendor/bin/hw/... y el fix F11 de
+#     widevine/clearkey demostró que la clave "/vendor/bin/hw/..." es la que
+#     empareja e2fsdroid al empaquetar (pasaron de vendor_file a su tipo),
+#   * root_file_contexts usaba "/system/vendor/bin/hw/..." y "/system/bin/..."
+#     (rutas de runtime cuando /system es la partición montada).
+# Se migran AMBAS variantes por binario: la que empareje en el build de A14
+# aplica la etiqueta; la otra queda inerte (checkfc solo se queja de tipos
+# inexistentes o specs duplicadas, no de entradas sobrantes). Verificar en el
+# primer build: strings out/.../file_contexts.bin | grep -E "^/gl|bin/hw" y
+# ls -Z en dispositivo (doc 07 §2 paso 2).
+#
+# clearkey @1.4 NO se migra: el servicio se retiró en Fase 1 (módulo inexistente
+# en A14); su entrada F11 de arriba queda inerte (el tipo hal_drm_clearkey_exec
+# sigue declarado en hal_drm_clearkey.te, checkfc valido).
+#
+# /gl: symlink horneado en la raiz de system.img (BOARD_ROOT_EXTRA_SYMLINKS +=
+# /system/lib/egl:gl, BoardConfig.mk:221) que necesita el wrapper GLESv2 de
+# NVIDIA (NvOsLibraryLoad("/gl/libEGL_tegra.so")). Sin etiqueta e2fsdroid aborta
+# con 'set_selinux_xattr: ... searching for label "/gl"' (medido en A12/A13).
+# rootfs es el tipo que AOSP usa para las entradas de la raiz y domain.te ya
+# permite a todos los dominios search/lnk_file read sobre el (doc 07 §2).
+/gl                       u:object_r:rootfs:s0
+/system/gl                u:object_r:rootfs:s0
+# /file_contexts\.bin: la copia de la db fusionada que target_files mete en la
+# RAIZ de la imagen (out/.../root/file_contexts.bin). Sin etiqueta, fs_config
+# emite 'selabel=u:object_r:unlabeled:s0' y e2fsdroid aborta (medido A12/A13).
+/file_contexts\.bin       u:object_r:file_contexts_file:s0
+# Binarios HAL con ruta absoluta (tipos verificados 2026-12-14 en
+# system/sepolicy/vendor/*.te, device/lineage/sepolicy y los .te del DT):
+/vendor/bin/hw/vendor.mocha.keymaster@4.1-service             u:object_r:hal_keymaster_default_exec:s0
+/system/vendor/bin/hw/vendor.mocha.keymaster@4.1-service      u:object_r:hal_keymaster_default_exec:s0
+/vendor/bin/hw/android.hardware.light@2.0-service.mocha       u:object_r:hal_light_default_exec:s0
+/system/vendor/bin/hw/android.hardware.light@2.0-service.mocha u:object_r:hal_light_default_exec:s0
+/vendor/bin/hw/android.hardware.power@1.0-service.mocha       u:object_r:hal_power_default_exec:s0
+/system/vendor/bin/hw/android.hardware.power@1.0-service.mocha u:object_r:hal_power_default_exec:s0
+# MOCHA-A14 (forense boot K127, entrada 94): el binario real es
+# android.hardware.vibrator@1.0-service.mocha (hidl/vibrator/Android.bp, init_rc
+# .mocha). La entrada SIN sufijo .mocha NO casaba => el servicio caia en la
+# etiqueta generica vendor_file:s0, init no hacia la transicion de dominio desde
+# init_s0 y hwservicemanager no podia arrancarlo ("incorrect label or no domain
+# transition"). Consecuencia: VibratorManagerService.nativeGetVibratorIds se
+# quedaba bloqueado en getService => el main thread de system_server colgado 69s
+# => Watchdog: *** WATCHDOG KILLING SYSTEM PROCESS. Se anade el sufijo .mocha
+# (mismo patron que light@202/power@204/touch@212 de arriba).
+/vendor/bin/hw/android.hardware.vibrator@1.0-service.mocha        u:object_r:hal_vibrator_default_exec:s0
+/system/vendor/bin/hw/android.hardware.vibrator@1.0-service.mocha u:object_r:hal_vibrator_default_exec:s0
+/vendor/bin/hw/android.hardware.memtrack@1.0-service-nvidia   u:object_r:hal_memtrack_default_exec:s0
+/system/vendor/bin/hw/android.hardware.memtrack@1.0-service-nvidia u:object_r:hal_memtrack_default_exec:s0
+/vendor/bin/hw/vendor.mocha.gatekeeper@1.0-service            u:object_r:hal_gatekeeper_default_exec:s0
+/system/vendor/bin/hw/vendor.mocha.gatekeeper@1.0-service     u:object_r:hal_gatekeeper_default_exec:s0
+/vendor/bin/hw/vendor.lineage.touch@1.0-service.mocha         u:object_r:hal_lineage_touch_default_exec:s0
+/system/vendor/bin/hw/vendor.lineage.touch@1.0-service.mocha  u:object_r:hal_lineage_touch_default_exec:s0
+# widevine @1.3 (prebuilt de vendor/xiaomi/mocha/widevine; sigue siendo el CDM
+# segun Fase 1): la variante /vendor/bin/hw/... YA existe arriba (ronda F11);
+# solo se añade la variante /system/vendor/bin/hw/... (no duplicar la spec F11).
+/system/vendor/bin/hw/android.hardware.drm@1.3-service.widevine u:object_r:hal_drm_widevine_exec:s0
+# Stack BT/comms (F12): bt_loader.sh se instala por PRODUCT_COPY_FILES a
+# system/bin/ (mocha.mk:90) y el rc lo execa como /system/bin/bt_loader.sh
+# (init.t124.rc:103); conn_init se instala a TARGET_OUT_VENDOR_EXECUTABLES y el
+# rc lo execa como /system/vendor/bin/conn_init (init.t124.rc:97); brcm-uim-sysfs
+# lo execa el rc como /vendor/bin/brcm-uim-sysfs (init.comms.rc:98).
+/bin/bt_loader.sh                  u:object_r:bt_loader_exec:s0
+/system/bin/bt_loader.sh           u:object_r:bt_loader_exec:s0
+/vendor/bin/conn_init              u:object_r:conn_wifi_exec:s0
+/system/vendor/bin/conn_init       u:object_r:conn_wifi_exec:s0
+/vendor/bin/brcm-uim-sysfs         u:object_r:uim_exec:s0
+/system/vendor/bin/brcm-uim-sysfs  u:object_r:uim_exec:s0
+# =============================================================================
+# MOCHA-A14 (Fase 5, entrada 48): script de captura del log del kernel
+# (dominio screen_log — plantilla bt_loader :224; medido boot #7: sin esta
+# entrada el fichero etiquetaba system_file y init no podía transicionar)
+# y copia de libnvos.so para el namespace default (fix del display: el
+# namespace default no busca /vendor/lib — medido boot #7 en boot_log.txt;
+# same_process_hal_file = la etiqueta de los blobs EGL vía regla de plataforma
+# /(vendor|system/vendor)/lib(64)?/egl, system/sepolicy/private/file_contexts:418;
+# reglas SF/bootanim en sepolicy/mocha/graphics.te, entrada 45).
+/system/bin/screen_log.sh          u:object_r:screen_log_exec:s0
+# MOCHA-A14 (K-110, entrada 64): script IP estatica rndis0 (canal adb
+# USB-Ethernet; servicio mocha_rndis_ip en init.tn8.usb.rc, dominio
+# permissive en sepolicy/mocha/rndis_ip.te).
+/system/bin/mocha-rndis-ip.sh      u:object_r:mocha_rndis_ip_exec:s0
+# MOCHA-A14 (Fase 5, boot #23): sonda de diagnóstico EGL mocha_glprobe (dominio
+# mocha_glprobe — plantilla screen_log :240 / rndis_ip; sin esta entrada el
+# binario etiquetaba system_file y init no podía transicionar para arrancarlo,
+# medido boot #23 boot_log.txt:3373; dominio en sepolicy/mocha/mocha_glprobe.te).
+/system/bin/mocha_glprobe          u:object_r:mocha_glprobe_exec:s0
+# MOCHA-A14 (K137): captura de memoria/procesos durante el boot (forense K136:
+# thrashing kswapd0 64% + 'sh' con ~500k faults). Dominio permissive en
+# sepolicy/mocha/mocha_mem_capture.te; servicio mocha_mem_capture en init.tegra.rc.
+/system/bin/mocha-mem-capture.sh   u:object_r:mocha_mem_capture_exec:s0
+# MOCHA-A14 (K147): script post-mortem del boot (dominio mocha_diag).
+/system/bin/mocha-diag.sh          u:object_r:mocha_diag_exec:s0
+/system/lib/libnvos.so             u:object_r:same_process_hal_file:s0
+# =============================================================================
+# MOCHA-A14 (Fase 5, entrada 49 — fix del display, boot #8): etiquetas
+# same_process_hal_file para la CADENA HWC/EGL que surfaceflinger (coredomain)
+# carga por dlopen en el namespace default (legacy: no hay sphal/vendor).
+# Medido boot #8 (/cache/boot_log.txt): ~11,600 AVCs "denied { read }" con
+# tcontext=vendor_file para hwcomposer.tegra.so, libEGL_tegra_impl.so, libnvgr,
+# libnvcap_video, camera.vendor.tegra, libnvomxadaptor y audio@6.0-impl; y
+# tombstone_48 surfaceflinger SIGSEGV (SEGV_ACCERR) saltando a rodata de
+# libEGL.so en getPlatformDisplay — el driver libEGL_tegra.so internamente
+# dlopen("libEGL_tegra_impl") (medido: strings "%slibEGL_tegra_impl") y al
+# fallar la lectura se corrupta el estado. Las entradas de
+# sepolicy/common/vendor/file_contexts:344-358 (A13) están MUERTAS:
+# BOARD_VENDOR_SEPOLICY_DIRS (BoardConfig.mk:318-321) lista 'sepolicy/common'
+# (no hoja; el file_contexts vive en 'sepolicy/common/vendor/') y Soong sólo
+# mezcla hojas => medido ls -Z en APP ro: libnvgr/libnvos/hwcomposer/
+# libEGL_tegra_impl/libnvomxadaptor/audio@6.0-impl = vendor_file, y sólo
+# libEGL_tegra.so (regla de plataforma /(vendor|system/vendor)/lib(64)?/egl)
+# = same_process_hal_file. Clausura readelf de hwcomposer.tegra.so: libnvblit,
+# libnvddk_2d_v2, libnvddk_vic, libnvgr, libnvrm, libnvrm_graphics, libnvos +
+# (vía libnvblit/libnvddk_2d_v2) libnvcms, libardrv_dynamic. Reglas SF/bootanim
+# execute/read/open/getattr/map sobre same_process_hal_file: graphics.te
+# (entrada 45). El blob NO exporta eglGetPlatformDisplay (readelf -sW: sólo
+# eglGetDisplay/eglInitialize) => el wrapper usa el fallback eglGetDisplay.
+/system/vendor/lib/hw/hwcomposer.tegra.so  u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/gralloc.tegra.so    u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libEGL_tegra_impl.so    u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvblit.so            u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcms.so             u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libardrv_dynamic.so     u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvgr.so              u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvglsi.so            u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libglcore.so            u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvrm.so              u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvrm_graphics.so     u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvddk_2d_v2.so       u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvddk_vic.so         u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvos.so              u:object_r:same_process_hal_file:s0
+# MOCHA-A14 (K-113, entrada 70 — fix SurfaceFlinger, boot #19): libshim_atomic.so
+# DEBE llevar la MISMA etiqueta que la cadena HWC/EGL de este bloque. Medido boot
+# #19 (/cache/boot_log.txt 08:41): AVC repetido "denied { read } for
+# comm=surfaceflinger name=libshim_atomic.so dev=mmcblk0p26 ino=7270
+# scontext=u:r:surfaceflinger:s0 tcontext=u:object_r:vendor_file:s0 tclass=file
+# permissive=0" -> el preload del shim en SF fallo con 'library "/system/vendor/
+# lib/libshim_atomic.so" not found' (open BLOQUEADO por SELinux, NO ausencia del
+# fichero: composer/allocator SI lo cargaron, 'preload OK') -> RenderEngine abort
+# 'failed to initialize EGL' (SkiaGLRenderEngine::create) -> SF SIGABRT (signal
+# 6) en bucle (pid 461->638->705) -> pantalla negra brillante. Causa: el shim
+# (anadido en K-109/entrada 63) nunca obtuvo entrada propia en file_contexts y
+# cae al default de /system/vendor/lib = vendor_file. composer/allocator (vendor,
+# NO coredomain) leian el shim por la regla amplia de plataforma (domain.te:162-
+# 165 'allow { domain -coredomain } same_process_hal_file:file'); SF/bootanim
+# SON coredomain y solo tienen la regla explicita de graphics.te (entrada 45)
+# 'allow { surfaceflinger bootanim } same_process_hal_file:file { execute read
+# open getattr map }'. Re-etiquetar a same_process_hal_file lo hace legible por
+# SF (regla entr.45) y sigue siendolo por los no-coredomain (regla amplia), sin
+# violar el neverallow de coredomain sobre vendor_file_type:file execute
+# (domain.te:951-965) que EXCLUYE same_process_hal_file explicito. K-112
+# (DF_1_GLOBAL en el shim) ya resuelve el alcance de relocalizacion de los
+# blobs; faltaba esta etiqueta para que SF pueda ABRIR el shim. mocha (A13/A14)
+/system/vendor/lib/libshim_atomic.so      u:object_r:same_process_hal_file:s0
+# MOCHA-A14 (K-114): firmware GPU/VIC de Tegra.  Rutas reales medidas montando
+# APP en TWRP (build K-113): /system/etc/firmware/{tegra12x,gk20a} y
+# /system/vendor/firmware/gk20a.  Sin etiqueta caian en system_file /
+# vendor_file y hal_graphics_composer_default (vendor) no podia leerlas ->
+# eglInitialize EGL_NOT_INITIALIZED -> SF crash-loop.  Convencion de ruta
+# (= /<ruta-de-imagen>) igual que la entrada K-113 de arriba.  mocha (A13/A14)
+/system/etc/firmware/tegra12x(/.*)?       u:object_r:tegra_gpu_firmware_file:s0
+/system/etc/firmware/gk20a(/.*)?          u:object_r:tegra_gpu_firmware_file:s0
+/system/vendor/firmware/gk20a(/.*)?       u:object_r:tegra_gpu_firmware_file:s0
+# =============================================================================
+# MOCHA-A14 (Fase 5, entrada 97 - fix sepolicy boot K128). El file_contexts de
+# sepolicy/common/vendor/ NO entra en el build: BOARD_VENDOR_SEPOLICY_DIRS lista
+# sepolicy/common (no hoja para el file_contexts, que vive en sepolicy/common/
+# vendor/), y Soong solo mezcla hojas. Medido: las ~30 libs NVIDIA de
+# common/vendor/file_contexts:335-365 tienen 0 apariciones en el vendor_file_
+# contexts compilado; sus etiquetas nunca llegaban a la particion y las libs
+# cian al default vendor_file. Boot K128 (/cache/boot_log.txt): avalancha de
+# AVC "denied { read }" tcontext=vendor_file sobre libs NVIDIA. Se portan aqui
+# las etiquetas same_process_hal_file de TODAS las libs NVIDIA/Tegra del
+# staged (vendor/lib y vendor/lib/hw); la cadena GPU/EGL ya estaba en la
+# entrada 49. Los dominios no-coredomain las leen por la regla amplia de
+# plataforma (domain.te:162-165); gpuservice (coredomain) lleva regla propia
+# en graphics.te. mocha (A13/A14)
+/system/vendor/lib/libGLESv1_CM_tegra_impl.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libGLESv2_tegra_impl.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libjni_nvremoteprotopkg.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libjni_nvremote.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libjni-nvwfd-sink.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvapputil.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvasfparserhal.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvaudioservice.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvaviparserhal.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvavp.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcamerahdr.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcamerahdr_v3.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcameratools.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcam_imageencoder.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcapaudioservice.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcapclk.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcap.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcap_video.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcontrol_jni.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvcpl.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvddk_2d.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvfusebypass.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvhrcv.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvisp.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvisp_v3.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvme_msenc.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_audio.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_camera.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_camera_v3.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_contentpipe.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmmlite_audio.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmmlite_image.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmmlite.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmmlite_utils.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmmlite_video.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_parser.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_utils.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvmm_writer.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvobjecttracking.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_dtvtuner.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_hdmi.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_imager.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_imager.t124.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_misc.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvodm_query.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvomxadaptor.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvomxilclient.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvomx.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvopt_dvm.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvparser.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvremoteevtmgr.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvremotell.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvremoteprotocol.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvrmapi_tegra.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvsm.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvstitching.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvtestio.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvtestresults.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvtnr.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvtvmr.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvvicsi.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvvicsi_v3.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvvpp.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvwinsys.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/libnvwsi.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/audio.primary.tegra.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/camera.tegra.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/camera.vendor.tegra.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/memtrack.tegra.so	u:object_r:same_process_hal_file:s0
+/system/vendor/lib/hw/sensors.tegra.so	u:object_r:same_process_hal_file:s0
+
+# Tegra display controller: one node per head plus the event/control node.
+# See tegra_dc.te for why they are not left on the generic device label.
+/dev/tegra_dc_ctrl        u:object_r:tegra_dc_device:s0
+/dev/tegra_dc_[0-9]+      u:object_r:tegra_dc_device:s0

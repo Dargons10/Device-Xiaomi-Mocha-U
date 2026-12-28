@@ -1,0 +1,35 @@
+# MOCHA-A14 (K137): dominio para la captura de memoria/procesos durante el boot.
+# Forense K136 mostro thrashing (kswapd0 64%) y un 'sh' con ~500k faults.
+# Este dominio ejecuta /system/bin/mocha-mem-capture.sh que vuelca a /cache.
+# Plantilla funcional: screen_log (mocha/screen_log.te) — script con shebang
+# ejecutado DIRECTAMENTE por init, transición init→dominio propio vía
+# init_daemon_domain, rx_file_perms sobre el intérprete shell_exec.
+# PERMISSIVE para no bloquear el diagnostico.
+permissive mocha_mem_capture;
+
+type mocha_mem_capture, domain;
+type mocha_mem_capture_exec, exec_type, file_type;
+init_daemon_domain(mocha_mem_capture)
+
+# Intérprete del shebang: mismo patrón que screen_log/bt_loader (not_full_treble:
+# mocha es legacy, la regla aplica).
+not_full_treble(`allow mocha_mem_capture shell_exec:file rx_file_perms;')
+
+# dmesg/ps/sleep/grep son symlinks a toybox, medidos u:object_r:toolbox_exec:s0.
+allow mocha_mem_capture toolbox_exec:file rx_file_perms;
+
+# La captura escribe /cache/mem_capture.txt: /cache(/.*)? = cache_file.
+# add_name NO basta para crear el fichero; el redirect '>' abre con O_CREAT y el
+# VFS exige MAY_WRITE sobre el directorio padre (precedente screen_log entrada 55).
+allow mocha_mem_capture cache_file:dir { search add_name write };
+allow mocha_mem_capture cache_file:file { create open write getattr append };
+
+# Permitir escribir en /dev/kmsg (mensaje final de captura)
+allow mocha_mem_capture kmsg_device:chr_file write;
+
+# Leer /proc/meminfo: el tipo es proc (public/file.te:6), clase file
+allow mocha_mem_capture proc:file { read open getattr };
+allow mocha_mem_capture proc:dir { read search getattr };
+
+# No auditlog para no saturar
+dontaudit mocha_mem_capture self:capability *;

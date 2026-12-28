@@ -141,3 +141,81 @@ allow hal_graphics_composer_default system_data_file:dir search;
 # arranca (denial medido 12-13 01:10, ioctlcmd=6e60). hal_camera_default ya lo
 # tenía sobre el mismo nodo (hal_camera_default.te:110).
 allow mediacodec tegra_avp_device:chr_file { open read write ioctl };
+
+# MOCHA-A14 (Fase 5, entrada 45): SF y bootanim DEBEN poder abrir los blobs
+# EGL/GLES SP-HAL (libEGL_tegra/libGLESv1_CM_tegra/libGLESv2_tegra) en
+# /vendor/lib/egl. Causa raíz medida en el arranque #4 (tombstone_01:
+# surfaceflinger SIGABRT 'couldn't find an OpenGL ES implementation' con los
+# blobs YA presentes — ls -Z en APP montado: same_process_hal_file):
+#  1) El loader de A14 (frameworks/native/opengl/libs/EGL/Loader.cpp, sufijo no
+#     ANGLE) sólo busca en /vendor/lib/egl (VENDOR_LIB_EGL_DIR :77-81) y carga
+#     vía do_android_load_sphal_library (:518) -> get_vendor_namespace prueba
+#     {"sphal","vendor","default"} (system/core/libvndksupport/linker.cpp:42-48).
+#  2) linkerconfig legacy: system.cc:35 no construye sphal (guarda
+#     IsTreblelizedDevice=false) y baseconfig.cc:99-105 ni siquiera crea la
+#     sección vendor (RemoveSection) -> no hay ns 'sphal' ni 'vendor'; cae en
+#     'default' (is_visible=true, systemdefault.cc:94-95).
+#  3) bionic no estorba: is_accessible() devuelve true sin más para namespaces
+#     NO aislados (bionic/linker/linker_namespaces.cpp:38-41) y el default
+#     legacy lo es (systemdefault.cc:94 is_isolated=is_fully_treblelized=false);
+#     además ese ns tiene /system/lib Y /vendor/lib en search paths
+#     (systemdefault.cc:97-105) -> libnvos.so (vendor_file, regla :208 de
+#     mocha-vendor.mk, igual que A13 donde SF ya la abría), liblog/libstdc++/
+#     libcutils/libutils/libbinder (/system/lib) y __aeabi_unwind_cpp_pr0/1
+#     (libc del apex runtime, DEFINED @@LIBC_R — medido con readelf) resuelven.
+#  4) El bloqueo REAL es SELinux: la regla de plataforma
+#     system/sepolicy/private/file_contexts:418
+#       /(vendor|system/vendor)/lib(64)?/egl(/.*)?  same_process_hal_file
+#     etiqueta los blobs, y surfaceflinger (private/surfaceflinger.te:3) y
+#     bootanim (private/bootanim.te:1) son coredomain -> EXCLUIDOS de la regla
+#     amplia domain.te:162-165 'allow { domain -coredomain }'
+#     same_process_hal_file:file ("access is explicitly granted to individual
+#     coredomains": system_server:360, zygote:196, gpuservice:19, rs:28,
+#     appdomain:459, webview_zygote:79 — SF y bootanim NO estaban, porque en
+#     dispositivos Treble el compositor usa Vulkan/Sw y no toca SP-HAL GL).
+#     A13 no necesitaba la regla: sus blobs vivían en /system/lib/egl
+#     (system_lib_file, legible por SF). El neverallow de coredomain sobre
+#     vendor_file_type:file execute (domain.te:951-965) EXCLUYE
+#     same_process_hal_file explícitamente -> la concesión es legítima y no
+#     viola neverallow (y este árbol compila con SELINUX_IGNORE_NEVERALLOWS).
+# Sin esto: dlopen EACCES -> los 3 intentos del loader fallan -> SIGABRT de SF
+# y bootanim sin animación (pantalla negra tras el logo Mi, medido 12-14).
+allow {
+        surfaceflinger
+        bootanim
+} same_process_hal_file:file { execute read open getattr map };
+
+# MOCHA-A14 (K-114): el stack grafico DEBE poder leer el firmware GPU/VIC de
+# Tegra (tegra_gpu_firmware_file, file.te).  Medido boot #20:
+# hal_graphics_composer_default denied { read } sobre vic03_ucode.bin /
+# gpmu_ucode.bin / fecs.bin / NETB_img.bin -> eglInitialize
+# EGL_NOT_INITIALIZED -> SF SIGSEGV en crash-loop.  Se concede lectura del
+# fichero + search/read/getattr del directorio a los dominios que inicializan
+# la GPU o el VIC.  mocha (A13/A14)
+allow {
+        bootanim
+        surfaceflinger
+        hal_graphics_composer_default
+        hal_graphics_allocator_default
+        mediacodec
+} tegra_gpu_firmware_file:dir { search read getattr };
+allow {
+        bootanim
+        surfaceflinger
+        hal_graphics_composer_default
+        hal_graphics_allocator_default
+        mediacodec
+} tegra_gpu_firmware_file:file { read open getattr };
+
+# MOCHA-A14 (Fase 5, entrada 97 - fix sepolicy boot K128): gpuservice es
+# coredomain (system/sepolicy/private/gpuservice.te:2 'typeattribute gpuservice
+# coredomain'), por lo que queda EXCLUIDO de la regla amplia domain.te:162-165
+# que concede same_process_hal_file a { domain -coredomain }. Medido boot K128
+# (/cache/boot_log.txt): gpuservice denied { read } sobre las libs NVIDIA
+# (hwcomposer.tegra.so / libnvgr, ya same_process_hal_file desde entr.49 y del
+# bloque entr.97 de file_contexts). Se concede la MISMA serie que
+# surfaceflinger/bootanim (entr.45). El neverallow de coredomain sobre
+# vendor_file_type:file execute (domain.te:951-965) EXCLUYE same_process_hal_file
+# explicito -> la concesion es legitima y no viola neverallow.
+# mocha (A13/A14)
+allow gpuservice same_process_hal_file:file { execute read open getattr map };

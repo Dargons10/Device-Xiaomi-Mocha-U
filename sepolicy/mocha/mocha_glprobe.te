@@ -1,0 +1,21 @@
+# MOCHA-A14 (Fase 5, boot #23): dominio dedicado para la sonda de diagnóstico
+# mocha_glprobe (sonda EGL para localizar el punto exacto del fallo
+# eglInitialize -> EGL_NOT_INITIALIZED que bloquea el arranque).
+# MOTIVACIÓN MEDIDO (boot #23, /cache/boot_log.txt línea 3373):
+#   E init: Could not start service 'mocha_glprobe' as part of class 'core':
+#   File /system/bin/mocha_glprobe (labeled "u:object_r:system_file:s0") has
+#   incorrect label or no domain transition from u:r:init:s0 to another SELinux
+#   domain defined.
+# La sonda se instaló a /system/bin con la etiqueta genérica system_file y init
+# NO puede hacer la transición de dominio para execaarla. Mismo síntoma que
+# screen_log_capture en el boot #7 (ver screen_log.te). Plantilla funcional:
+# bt_loader (bt_loader.te:18-26 + file_contexts:224) y rndis_ip (rndis_ip.te) --
+# dominio propio + tipo exec + init_daemon_domain, con entrada en file_contexts.
+# Sonda temporal de depuración: dominio permissive (el sistema arranca con
+# androidboot.selinux=permissive); los AVCs quedan registrados para afinar las
+# reglas cuando el sistema arranque de forma estable. Comentarios solo con #
+# (regla entrada 55: /* */ rompe checkpolicy, medido build 20261215-191140).
+type mocha_glprobe, domain;
+type mocha_glprobe_exec, exec_type, file_type;
+init_daemon_domain(mocha_glprobe)
+permissive mocha_glprobe;

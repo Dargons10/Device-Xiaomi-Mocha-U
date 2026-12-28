@@ -1,0 +1,44 @@
+# MOCHA-A14 (Fase 5, entrada 48): dominio dedicado para screen_log_capture.
+# REESCRITO: reemplaza el intento de la entrada 47 (dominio shell), que FALLÓ
+# en el boot #7 — medido en /cache/boot_log.txt 07:47:32:
+#   E init: Could not start service 'screen_log_capture' as part of class
+#   'core': File /system/bin/sh (labeled "u:object_r:shell_exec:s0") has
+#   incorrect label or no domain transition from u:r:init:s0
+# init NO puede transicionar al dominio shell, y el script además etiquetaba
+# system_file (ls -Z medido en APP montado ro) => sin transición posible.
+# Plantilla funcional: bt_loader (mocha/bt_loader.te:18-26 + file_contexts:224)
+# — script con shebang ejecutado DIRECTAMENTE por init (el rc NO pasa por
+# /system/bin/sh explícito), transición init→dominio propio vía
+# init_daemon_domain, y rx_file_perms sobre el intérprete shell_exec: con el
+# shebang #!/system/bin/sh el intérprete se execa dentro del dominio propio
+# (bt_loader lo hace y corre: medido con comm=getprop/mkdir en sus AVCs).
+type screen_log, domain;
+type screen_log_exec, exec_type, file_type;
+init_daemon_domain(screen_log)
+
+# Intérprete del shebang: mismo patrón que bt_loader (not_full_treble: mocha
+# es legacy, la regla aplica).
+not_full_treble(`allow screen_log shell_exec:file rx_file_perms;')
+
+# dmesg y sleep son symlinks a toybox, medidos u:object_r:toolbox_exec:s0 en
+# APP ro (boot #7); mismo patrón que bt_loader. dmesg usa syslog(2), no abre
+# /dev/kmsg => NO se requiere regla kmsg_device.
+allow screen_log toolbox_exec:file rx_file_perms;
+
+# La captura escribe /cache/screen_log.txt: /cache(/.*)? = cache_file
+# (system/sepolicy/private/file_contexts:829); cache_file público
+# (public/file.te:493). user root del servicio cubre el DAC (root:root);
+# éstas son las reglas MAC. Precedente de otorgar desde política vendor a
+# dominios de plataforma: graphics.te (entrada 45).
+# MOCHA-A14 (entrada 55): add_name NO basta para crear el fichero. El redirect
+# '>' del script abre con O_CREAT y el VFS exige MAY_WRITE sobre el directorio
+# padre (may_create -> inode_permission(dir, MAY_WRITE|MAY_EXEC)); SELinux
+# refleja ese permiso. Medido en el boot #10 (18:21:21.876, pid 466):
+# avc denied { write } comm="screen_log.sh" name="/" dev="mmcblk0p28" ino=2
+# scontext=u:r:screen_log:s0 tcontext=u:object_r:cache_file:s0 tclass=dir ->
+# /cache/screen_log.txt nunca se creo y la captura por pantalla murio en
+# silencio (el bucle del script reintenta cada 2s para siempre).
+# (Los comentarios en .te son solo con #; /* */ rompe checkpolicy: medido
+#  en el build 20261215-191140, FAILED vendor_sepolicy.cil.raw a los 1:48.)
+allow screen_log cache_file:dir { search add_name write };
+allow screen_log cache_file:file { create open write getattr };

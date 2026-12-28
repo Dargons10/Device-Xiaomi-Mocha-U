@@ -1,0 +1,13 @@
+# MOCHA-A14 (K147): dominio dedicado para el post-mortem de boot
+# mocha-diag.sh (servicio mocha_diag en initfiles/init.tegra.rc; linea de
+# file_contexts junto a la de mocha-mem-capture.sh). Plantilla:
+# mocha_mem_capture.te. El servicio ejecuta /system/bin/sh <script>, de ahi
+# la regla shell_exec. Permissive: el volcado toca logcat (logd), dmesg
+# (kernel) y /data/local/tmp; no merece la pena pulir reglas a ciegas.
+permissive mocha_diag;
+
+type mocha_diag, domain;
+type mocha_diag_exec, exec_type, file_type;
+init_daemon_domain(mocha_diag)
+
+not_full_treble(`allow mocha_diag shell_exec:file rx_file_perms;')
