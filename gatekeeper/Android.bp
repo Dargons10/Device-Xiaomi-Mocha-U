@@ -20,7 +20,12 @@ cc_binary {
     relative_install_path: "hw",
     vendor: true,
     init_rc: ["vendor.mocha.gatekeeper@1.0-service.rc"],
-    vintf_fragments: ["vendor.mocha.gatekeeper@1.0.xml"],
+    // MOCHA-A14 (Fase 4): vintf_fragments RETIRADO — el mismo HAL
+    // (@1.0::IGatekeeper/default) ya se declara en manifest.xml:98-106 (agregado
+    // legacy, fuente que usan las otras 18 HALs y la probada en runtime A13).
+    // checkvintf de A14 mergea manifest.xml + fragmentos y aborta con
+    // 'Conflicting FqInstance' (log build-21.0-20261214-1428). El xml queda en el
+    // árbol pero ya no se instala.
     srcs: [
         "service.cpp",
         "SoftGateKeeperDevice.cpp",

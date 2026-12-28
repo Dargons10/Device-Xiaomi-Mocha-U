@@ -56,15 +56,16 @@
              android.hardware.drm@1.4-service.clearkey no existe en A14 (auditoria
              06 s4/s5). El CDM real es Widevine @1.3 (prebuilt de vendor/xiaomi/mocha). -->
     </hal>
-    <hal format="hidl">
-        <name>android.hardware.health</name>
-        <transport>hwbinder</transport>
-        <version>2.1</version>
-        <interface>
-            <name>IHealth</name>
-            <instance>default</instance>
-        </interface>
-    </hal>
+    <!-- MOCHA-A14 (Fase 4): retirado el bloque health — el mismo HAL
+         (@2.1::IHealth/default) lo declara el fragmento
+         android.hardware.health@2.1.xml que instala el módulo
+         hardware/interfaces/health/2.1/default (mocha.mk:237-239 instala su
+         servicio). checkvintf de A14 mergea manifest.xml y fragmentos y
+         aborta con 'Conflicting FqInstance' (log build-21.0-20261214-1440).
+         El runtime de A14 también mergea fragmentos
+         (system/libvintf/VintfObject.cpp:323-326), así que declararlo solo
+         en el fragmento es equivalente en runtime. Mismo patrón que usb@1.3,
+         wifi y lineage touch (solo fragmento). -->
     <hal format="hidl">
         <name>android.hardware.graphics.allocator</name>
         <transport>hwbinder</transport>

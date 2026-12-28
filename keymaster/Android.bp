@@ -20,7 +20,11 @@ cc_binary {
     relative_install_path: "hw",
     vendor: true,
     init_rc: ["vendor.mocha.keymaster@4.1-service.rc"],
-    vintf_fragments: ["vendor.mocha.keymaster@4.1.xml"],
+    // MOCHA-A14 (Fase 4): vintf_fragments RETIRADO — el mismo HAL
+    // (@4.1::IKeymasterDevice/default) ya se declara en manifest.xml:107-115
+    // (agregado legacy). checkvintf de A14 aborta con 'Conflicting FqInstance'
+    // (mismo mecanismo que gatekeeper, log build-21.0-20261214-1428). El xml
+    // queda en el árbol pero ya no se instala.
     srcs: ["service.cpp"],
 
     shared_libs: [
