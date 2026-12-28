@@ -77,13 +77,15 @@ LOCAL_MODULE_CLASS := ETC
 LOCAL_SRC_FILES    := init.tn8_common.rc
 LOCAL_VENDOR_MODULE := true
 LOCAL_MODULE_RELATIVE_PATH := init/hw
-# Vehiculo para meter etiquetas de la RAIZ (/gl) en el file_contexts.bin que usa
-# e2fsdroid: LOCAL_FILE_CONTEXTS -> ALL_MODULES.<m>.FILE_CONTEXTS ->
-# file_contexts.modules.tmp (build/make/core/Makefile:1601) -> file_contexts.bin
-# (SELINUX_FC, build/make/core/Makefile:1606). Es el unico canal del device que la
-# via Make del sepolicy garantiza en este arbol; ver BoardConfig.mk y
-# sepolicy/mocha/root_file_contexts.
-LOCAL_FILE_CONTEXTS := $(LOCAL_PATH)/../sepolicy/mocha/root_file_contexts
+# MOCHA-A14: canal LOCAL_FILE_CONTEXTS RETIRADO. En A14 build/make ya no consume
+# esta variable: el merge de file_contexts.bin es Soong (system/sepolicy/
+# Android.mk: device_fc_files += vendor_file_contexts, fusionando los
+# file_contexts de los directorios leaf de BOARD_VENDOR_SEPOLICY_DIRS). Las ~14
+# etiquetas que vivian en sepolicy/mocha/root_file_contexts (/gl,
+# /file_contexts.bin, 8 binarios HAL, bt_loader.sh, conn_init, brcm-uim-sysfs)
+# se migraron a sepolicy/mocha/file_contexts, que si llega a file_contexts.bin
+# por la via Soong (doc 07 §2 de la auditoria). root_file_contexts se borro
+# (recuperable con git checkout si hiciera falta).
 include $(BUILD_PREBUILT)
 
 #include $(CLEAR_VARS)

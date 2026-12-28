@@ -1,0 +1,22 @@
+# mocha display bring-up
+#
+# Tegra framebuffer compression (FBC) makes the vendor gralloc hand the
+# composer buffers whose modifier carries a block-linear "kind" the display
+# controller cannot scan, so every present is refused and the panel stays
+# black. gralloc reads these switches from persist.* properties, which
+# build.prop cannot set reliably (property_service skips the persist. prefix
+# when loading build.prop files) -- they must be set at runtime. They have
+# to be in place BEFORE the composer HAL loads the gralloc: the composer
+# starts in class hal, earlier than late-start, so a late-start-only setprop
+# left the library caching "compression on". Set them in early-init and
+# repeat in late-start as a persistence fallback.
+
+on early-init
+    setprop persist.tegra.compression 0
+    setprop persist.tegra.decompression disabled
+    setprop persist.tegra.compositor glcomposer
+
+on late-start
+    setprop persist.tegra.compression 0
+    setprop persist.tegra.decompression disabled
+    setprop persist.tegra.compositor glcomposer
