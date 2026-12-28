@@ -1,5 +1,5 @@
 diff --git a/camera/VendorTagDescriptor.cpp b/camera/VendorTagDescriptor.cpp
-index b37803add8..f173f87ada 100644
+index c12a1a1c88..943ea62350 100644
 --- a/camera/VendorTagDescriptor.cpp
 +++ b/camera/VendorTagDescriptor.cpp
 @@ -480,6 +480,13 @@ int VendorTagDescriptorCache::getTagType(uint32_t tag,
@@ -17,7 +17,7 @@ index b37803add8..f173f87ada 100644
                  " id %" PRIu64 " \n", indentation, "", desc.first);
          desc.second->dump(fd, verbosity, indentation);
 diff --git a/media/codec2/components/aac/C2SoftAacDec.cpp b/media/codec2/components/aac/C2SoftAacDec.cpp
-index 4e4a9a1164..21ac0759ac 100644
+index c770d0c8bf..9ecc589d3f 100644
 --- a/media/codec2/components/aac/C2SoftAacDec.cpp
 +++ b/media/codec2/components/aac/C2SoftAacDec.cpp
 @@ -23,6 +23,7 @@
@@ -37,7 +37,7 @@ index 4e4a9a1164..21ac0759ac 100644
  constexpr size_t kDefaultOutputPortDelay = 2;
  constexpr size_t kMaxOutputPortDelay = 16;
  
-@@ -561,6 +562,7 @@ void C2SoftAacDec::drainRingBuffer(
+@@ -577,6 +578,7 @@ void C2SoftAacDec::drainRingBuffer(
  void C2SoftAacDec::process(
          const std::unique_ptr<C2Work> &work,
          const std::shared_ptr<C2BlockPool> &pool) {
@@ -45,7 +45,7 @@ index 4e4a9a1164..21ac0759ac 100644
      // Initialize output work
      work->result = C2_OK;
      work->workletsProcessed = 1u;
-@@ -580,12 +582,15 @@ void C2SoftAacDec::process(
+@@ -596,12 +598,15 @@ void C2SoftAacDec::process(
      size_t offset = 0u;
      size_t size = 0u;
      if (!work->input.buffers.empty()) {
@@ -61,7 +61,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
      //TODO
  #if 0
-@@ -621,8 +626,22 @@ void C2SoftAacDec::process(
+@@ -637,8 +642,22 @@ void C2SoftAacDec::process(
      inInfo.timestamp = work->input.ordinal.timestamp.peeku();
      inInfo.bufferSize = size;
      inInfo.decodedSizes.clear();
@@ -85,7 +85,7 @@ index 4e4a9a1164..21ac0759ac 100644
          if (mIntf->isAdts()) {
              size_t adtsHeaderSize = 0;
              // skip 30 bits, aac_frame_length follows.
-@@ -684,10 +703,15 @@ void C2SoftAacDec::process(
+@@ -700,10 +719,15 @@ void C2SoftAacDec::process(
          INT prevNumChannels = mStreamInfo->numChannels;
          INT prevOutLoudness = mStreamInfo->outputLoudness;
  
@@ -105,7 +105,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
          // run DRC check
          mDrcWrap.submitStreamData(mStreamInfo);
-@@ -738,6 +762,12 @@ void C2SoftAacDec::process(
+@@ -754,6 +778,12 @@ void C2SoftAacDec::process(
          UINT inBufferUsedLength = inBufferLength[0] - bytesValid[0];
          size -= inBufferUsedLength;
          offset += inBufferUsedLength;
@@ -118,7 +118,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
          AAC_DECODER_ERROR decoderErr;
          do {
-@@ -750,10 +780,15 @@ void C2SoftAacDec::process(
+@@ -766,10 +796,15 @@ void C2SoftAacDec::process(
              }
  
              int numConsumed = mStreamInfo->numTotalBytes;
@@ -138,7 +138,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
              numConsumed = mStreamInfo->numTotalBytes - numConsumed;
  
-@@ -926,6 +961,10 @@ void C2SoftAacDec::process(
+@@ -942,6 +977,10 @@ void C2SoftAacDec::process(
  
          } while (decoderErr == AAC_DEC_OK);
      }
@@ -149,7 +149,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
      int32_t outputDelay = mStreamInfo->outputDelay * mStreamInfo->numChannels;
  
-@@ -971,6 +1010,10 @@ void C2SoftAacDec::process(
+@@ -987,6 +1026,10 @@ void C2SoftAacDec::process(
      } else {
          drainRingBuffer(work, pool, false /* not EOS */);
      }
@@ -161,7 +161,7 @@ index 4e4a9a1164..21ac0759ac 100644
  
  c2_status_t C2SoftAacDec::drainInternal(
 diff --git a/media/codec2/components/avc/C2SoftAvcDec.cpp b/media/codec2/components/avc/C2SoftAvcDec.cpp
-index 953afc57cd..e58d3a422f 100644
+index 3385b952cc..30c058511e 100644
 --- a/media/codec2/components/avc/C2SoftAvcDec.cpp
 +++ b/media/codec2/components/avc/C2SoftAvcDec.cpp
 @@ -339,6 +339,8 @@ C2SoftAvcDec::C2SoftAvcDec(
@@ -185,7 +185,7 @@ index 953afc57cd..e58d3a422f 100644
      if (mOutBlock) {
          mOutBlock.reset();
      }
-@@ -530,9 +537,8 @@ bool C2SoftAvcDec::setDecodeArgs(ivd_video_decode_ip_t *ps_decode_ip,
+@@ -531,9 +538,8 @@ bool C2SoftAvcDec::setDecodeArgs(ivd_video_decode_ip_t *ps_decode_ip,
                                   uint32_t tsMarker) {
      uint32_t displayStride = mStride;
      if (outBuffer) {
@@ -197,7 +197,7 @@ index 953afc57cd..e58d3a422f 100644
      }
      uint32_t displayHeight = mHeight;
      size_t lumaSize = displayStride * displayHeight;
-@@ -558,14 +564,14 @@ bool C2SoftAvcDec::setDecodeArgs(ivd_video_decode_ip_t *ps_decode_ip,
+@@ -559,14 +565,14 @@ bool C2SoftAvcDec::setDecodeArgs(ivd_video_decode_ip_t *ps_decode_ip,
      ps_decode_ip->s_out_buffer.u4_min_out_buf_size[1] = chromaSize;
      ps_decode_ip->s_out_buffer.u4_min_out_buf_size[2] = chromaSize;
      if (outBuffer) {
@@ -218,7 +218,7 @@ index 953afc57cd..e58d3a422f 100644
      } else {
          ps_decode_ip->s_out_buffer.pu1_bufs[0] = mOutBufferFlush;
          ps_decode_ip->s_out_buffer.pu1_bufs[1] = mOutBufferFlush + lumaSize;
-@@ -780,8 +786,13 @@ c2_status_t C2SoftAvcDec::ensureDecoderState(const std::shared_ptr<C2BlockPool>
+@@ -784,8 +790,13 @@ c2_status_t C2SoftAvcDec::ensureDecoderState(const std::shared_ptr<C2BlockPool>
          mOutBlock.reset();
      }
      if (!mOutBlock) {
@@ -234,7 +234,7 @@ index 953afc57cd..e58d3a422f 100644
          c2_status_t err =
              pool->fetchGraphicBlock(ALIGN128(mWidth), mHeight, format, usage, &mOutBlock);
          if (err != C2_OK) {
-@@ -792,6 +803,23 @@ c2_status_t C2SoftAvcDec::ensureDecoderState(const std::shared_ptr<C2BlockPool>
+@@ -796,6 +807,23 @@ c2_status_t C2SoftAvcDec::ensureDecoderState(const std::shared_ptr<C2BlockPool>
                mOutBlock->width(), mOutBlock->height(), ALIGN128(mWidth), mHeight);
      }
  
@@ -258,7 +258,7 @@ index 953afc57cd..e58d3a422f 100644
      return C2_OK;
  }
  
-@@ -808,6 +836,9 @@ void C2SoftAvcDec::process(
+@@ -812,6 +840,9 @@ void C2SoftAvcDec::process(
      work->result = C2_OK;
      work->workletsProcessed = 0u;
      work->worklets.front()->output.flags = work->input.flags;
@@ -268,7 +268,7 @@ index 953afc57cd..e58d3a422f 100644
      if (mSignalledError || mSignalledOutputEos) {
          work->result = C2_BAD_VALUE;
          return;
-@@ -826,9 +857,16 @@ void C2SoftAvcDec::process(
+@@ -830,9 +861,16 @@ void C2SoftAvcDec::process(
              return;
          }
      }
@@ -285,7 +285,7 @@ index 953afc57cd..e58d3a422f 100644
      ALOGV("in buffer attr. size %zu timestamp %d frameindex %d, flags %x",
            inSize, (int)work->input.ordinal.timestamp.peeku(),
            (int)work->input.ordinal.frameIndex.peeku(), work->input.flags);
-@@ -873,6 +911,47 @@ void C2SoftAvcDec::process(
+@@ -877,6 +915,47 @@ void C2SoftAvcDec::process(
              nsecs_t decodeTime = mTimeEnd - mTimeStart;
              ALOGV("decodeTime=%" PRId64 " delay=%" PRId64 " numBytes=%6d", decodeTime, delay,
                    ps_decode_op->u4_num_bytes_consumed);
@@ -333,7 +333,7 @@ index 953afc57cd..e58d3a422f 100644
          }
          if (IVD_MEM_ALLOC_FAILED == (ps_decode_op->u4_error_code & IVD_ERROR_MASK)) {
              ALOGE("allocation failure in decoder");
-@@ -1004,6 +1083,43 @@ c2_status_t C2SoftAvcDec::drainInternal(
+@@ -1008,6 +1087,43 @@ c2_status_t C2SoftAvcDec::drainInternal(
          }
          (void) ivdec_api_function(mDecHandle, &s_h264d_decode_ip, &s_h264d_decode_op);
          if (ps_decode_op->u4_output_present) {
@@ -408,10 +408,10 @@ index 36a463e0e4..c33a420f18 100644
      size_t mNumCores;
      IV_COLOR_FORMAT_T mIvColorFormat;
 diff --git a/media/codec2/components/base/SimpleC2Component.cpp b/media/codec2/components/base/SimpleC2Component.cpp
-index 9d4f049e52..192fc05297 100644
+index 06a21f6183..2ad775826c 100644
 --- a/media/codec2/components/base/SimpleC2Component.cpp
 +++ b/media/codec2/components/base/SimpleC2Component.cpp
-@@ -839,6 +839,11 @@ bool SimpleC2Component::processQueue() {
+@@ -1056,6 +1056,11 @@ bool SimpleC2Component::processQueue() {
          work = queue->pop_front();
          hasQueuedWork = !queue->empty();
      }
@@ -423,33 +423,20 @@ index 9d4f049e52..192fc05297 100644
      if (isFlushPending) {
          ALOGV("processing pending flush");
          c2_status_t err = onFlush_sm();
-diff --git a/media/codec2/sfplugin/CCodec.cpp b/media/codec2/sfplugin/CCodec.cpp
-index feb0876b18..4b8d4238b5 100644
---- a/media/codec2/sfplugin/CCodec.cpp
-+++ b/media/codec2/sfplugin/CCodec.cpp
-@@ -2600,7 +2600,7 @@ void CCodec::initiateReleaseIfStuck() {
-         isMediaTypeKnown = (kKnownMediaTypes.count(config->mCodingMediaType) != 0);
-     }
-     if (!tunneled && isMediaTypeKnown && name.empty()) {
--        constexpr std::chrono::steady_clock::duration kWorkDurationThreshold = 3s;
-+        constexpr std::chrono::steady_clock::duration kWorkDurationThreshold = 60s;
-         std::chrono::steady_clock::duration elapsed = mChannel->elapsed();
-         if (elapsed >= kWorkDurationThreshold) {
-             name = "queue";
 diff --git a/media/codec2/sfplugin/CCodecBufferChannel.cpp b/media/codec2/sfplugin/CCodecBufferChannel.cpp
-index db939b2d13..5bc1370946 100644
+index c51bb76f43..21e0c46cc0 100644
 --- a/media/codec2/sfplugin/CCodecBufferChannel.cpp
 +++ b/media/codec2/sfplugin/CCodecBufferChannel.cpp
-@@ -227,6 +227,8 @@ status_t CCodecBufferChannel::queueInputBufferInternal(
-         tunnelFirstFrame = true;
+@@ -278,6 +278,8 @@ status_t CCodecBufferChannel::queueInputBufferInternal(
      }
-     ALOGV("[%s] queueInputBuffer: buffer->size() = %zu", mName, buffer->size());
+     ALOGV("[%s] queueInputBuffer: buffer->size() = %zu time: %lld",
+             mName, buffer->size(), (long long)timeUs);
 +    ALOGD("DBG queueInputBufferInternal: size=%zu timeUs=%lld eos=%d",
 +            buffer->size(), (long long)timeUs, eos ? 1 : 0);
      std::list<std::unique_ptr<C2Work>> items;
      std::unique_ptr<C2Work> work(new C2Work);
      work->input.ordinal.timestamp = timeUs;
-@@ -343,6 +345,8 @@ status_t CCodecBufferChannel::queueInputBufferInternal(
+@@ -422,6 +424,8 @@ status_t CCodecBufferChannel::queueInputBufferInternal(
              }
          }
          err = mComponent->queue(&items);
@@ -459,23 +446,26 @@ index db939b2d13..5bc1370946 100644
      if (err != C2_OK) {
          Mutexed<PipelineWatcher>::Locked watcher(mPipelineWatcher);
 diff --git a/media/codec2/vndk/C2AllocatorGralloc.cpp b/media/codec2/vndk/C2AllocatorGralloc.cpp
-index bc4053d362..c444b040ca 100644
+index 971b5a512b..a4e308446b 100644
 --- a/media/codec2/vndk/C2AllocatorGralloc.cpp
 +++ b/media/codec2/vndk/C2AllocatorGralloc.cpp
-@@ -632,37 +632,34 @@ c2_status_t C2AllocationGralloc::map(
+@@ -644,37 +644,37 @@ static c2_status_t PopulatePlaneLayout(
          case static_cast<uint32_t>(PixelFormat4::YCBCR_420_888):
              // fall-through
          case static_cast<uint32_t>(PixelFormat4::YV12): {
 -            android_ycbcr ycbcrLayout;
 -
 -            status_t err = GraphicBufferMapper::get().lockYCbCr(
--                    const_cast<native_handle_t*>(mBuffer), grallocUsage, rect, &ycbcrLayout);
+-                    const_cast<native_handle_t*>(buffer), grallocUsage, rect, &ycbcrLayout);
 +            // Tegra gralloc HAL (legacy) does not implement lockYCbCr/lock_flex.
 +            // Use the generic lock() (known to work on this HAL, e.g. for the
 +            // RGBA camera path) and compute the planar YUV420 layout manually.
++            // Re-port A14: este caso vive ahora en PopulatePlaneLayout() (A14 refact
++            // C2AllocationGralloc::map): mBuffer->buffer, mStride->stride y
++            // mHeight->rect.height() (el rect de map() cubre la trama completa).
 +            void *pointer = nullptr;
 +            status_t err = GraphicBufferMapper::get().lock(
-+                    const_cast<native_handle_t *>(mBuffer), grallocUsage, rect, &pointer);
++                    const_cast<native_handle_t *>(buffer), grallocUsage, rect, &pointer);
              if (err) {
 -                ALOGE("failed transaction: lockYCbCr (err=%d)", err);
 -                return C2_CORRUPTED;
@@ -497,9 +487,9 @@ index bc4053d362..c444b040ca 100644
 -            addr[C2PlanarLayout::PLANE_Y] = (uint8_t *)ycbcrLayout.y;
 -            addr[C2PlanarLayout::PLANE_U] = (uint8_t *)ycbcrLayout.cb;
 -            addr[C2PlanarLayout::PLANE_V] = (uint8_t *)ycbcrLayout.cr;
-+            const int32_t ystride = static_cast<int32_t>(mStride);
++            const int32_t ystride = static_cast<int32_t>(stride);
 +            const int32_t cstride = ystride / 2; // planar: chroma stride == luma stride / 2
-+            const int32_t height = static_cast<int32_t>(mHeight);
++            const int32_t height = rect.height();
 +            uint8_t *yPtr = static_cast<uint8_t*>(pointer);
 +            uint8_t *uPtr = yPtr + ystride * height;
 +            uint8_t *vPtr = uPtr + cstride * (height / 2);
@@ -518,7 +508,7 @@ index bc4053d362..c444b040ca 100644
                  1,                              // mColSampling
                  1,                              // mRowSampling
                  8,                              // allocatedDepth
-@@ -673,30 +670,30 @@ c2_status_t C2AllocationGralloc::map(
+@@ -685,30 +685,30 @@ static c2_status_t PopulatePlaneLayout(
                  0,                              // offset
              };
              layout->planes[C2PlanarLayout::PLANE_U] = {
@@ -571,27 +561,8 @@ index bc4053d362..c444b040ca 100644
              };
              break;
          }
-diff --git a/media/libaudiohal/FactoryHalHidl.cpp b/media/libaudiohal/FactoryHalHidl.cpp
-index 590fec5443..e2f547efcf 100644
---- a/media/libaudiohal/FactoryHalHidl.cpp
-+++ b/media/libaudiohal/FactoryHalHidl.cpp
-@@ -118,6 +118,14 @@ void* createPreferredImpl(const InterfaceName& iface, const InterfaceName& sibli
-             return rawInterface;
-         }
-     }
-+    // No HIDL audio HAL service is registered. Fall back to the in-process
-+    // (legacy) audio HAL by creating the factory from the highest-preferred
-+    // version library; the hybrid factory routes to the local HAL when no
-+    // HIDL service is present.
-+    void* rawInterface;
-+    if (createHalService(detail::sAudioHALVersions[0].second, iface.second, &rawInterface)) {
-+        return rawInterface;
-+    }
-     return nullptr;
- }
- 
 diff --git a/media/libmediaplayerservice/StagefrightRecorder.cpp b/media/libmediaplayerservice/StagefrightRecorder.cpp
-index b503020f71..3d33867573 100644
+index f0e1b9e69b..94d16903c2 100644
 --- a/media/libmediaplayerservice/StagefrightRecorder.cpp
 +++ b/media/libmediaplayerservice/StagefrightRecorder.cpp
 @@ -16,6 +16,7 @@
@@ -602,7 +573,7 @@ index b503020f71..3d33867573 100644
  #define ATRACE_TAG ATRACE_TAG_VIDEO
  #include <utils/Trace.h>
  #include <inttypes.h>
-@@ -1235,10 +1236,13 @@ status_t StagefrightRecorder::start() {
+@@ -1238,10 +1239,13 @@ status_t StagefrightRecorder::start() {
      }
  
      status_t status = OK;
@@ -616,7 +587,7 @@ index b503020f71..3d33867573 100644
              return status;
          }
      }
-@@ -1261,6 +1265,22 @@ status_t StagefrightRecorder::start() {
+@@ -1260,6 +1264,22 @@ status_t StagefrightRecorder::start() {
              sp<MetaData> meta = new MetaData;
              setupMPEG4orWEBMMetaData(&meta);
              status = mWriter->start(meta.get());
@@ -639,7 +610,7 @@ index b503020f71..3d33867573 100644
              break;
          }
  
-@@ -1641,7 +1661,31 @@ void StagefrightRecorder::clipVideoFrameRate() {
+@@ -1661,7 +1681,31 @@ void StagefrightRecorder::clipVideoFrameRate() {
                          "enc.vid.fps.min", mVideoEncoder);
      int maxFrameRate = mEncoderProfiles->getVideoEncoderParamByName(
                          "enc.vid.fps.max", mVideoEncoder);
@@ -672,7 +643,7 @@ index b503020f71..3d33867573 100644
          ALOGW("Intended video encoding frame rate (%d fps) is too small"
               " and will be set to (%d fps)", mFrameRate, minFrameRate);
          mFrameRate = minFrameRate;
-@@ -2192,12 +2236,14 @@ status_t StagefrightRecorder::setupMPEG4orWEBMRecording() {
+@@ -2216,12 +2260,14 @@ status_t StagefrightRecorder::setupMPEG4orWEBMRecording() {
  
          sp<MediaSource> mediaSource;
          err = setupMediaSource(&mediaSource);
@@ -687,7 +658,7 @@ index b503020f71..3d33867573 100644
          if (err != OK) {
              return err;
          }
-@@ -2214,6 +2260,12 @@ status_t StagefrightRecorder::setupMPEG4orWEBMRecording() {
+@@ -2238,6 +2284,12 @@ status_t StagefrightRecorder::setupMPEG4orWEBMRecording() {
      const bool disableAudio = mCaptureFpsEnable && mCaptureFps < mFrameRate;
      if (!disableAudio && mAudioSource != AUDIO_SOURCE_CNT) {
          err = setupAudioEncoder(writer);
@@ -701,10 +672,10 @@ index b503020f71..3d33867573 100644
          mTotalBitRate += mAudioBitRate;
      }
 diff --git a/media/libmediaplayerservice/nuplayer/GenericSource.cpp b/media/libmediaplayerservice/nuplayer/GenericSource.cpp
-index 36e4d4af8e..3bec69149f 100644
+index 991c77b270..9ef0d2f05d 100644
 --- a/media/libmediaplayerservice/nuplayer/GenericSource.cpp
 +++ b/media/libmediaplayerservice/nuplayer/GenericSource.cpp
-@@ -1385,6 +1385,8 @@ void NuPlayer::GenericSource::readBuffer(
+@@ -1390,6 +1390,8 @@ void NuPlayer::GenericSource::readBuffer(
              }
          }
          mLock.lock();
@@ -713,7 +684,7 @@ index 36e4d4af8e..3bec69149f 100644
  
          options.clearNonPersistent();
  
-@@ -1402,6 +1404,7 @@ void NuPlayer::GenericSource::readBuffer(
+@@ -1407,6 +1409,7 @@ void NuPlayer::GenericSource::readBuffer(
          for (; id < count; ++id) {
              int64_t timeUs;
              MediaBufferBase *mbuf = mediaBuffers[id];
@@ -722,10 +693,10 @@ index 36e4d4af8e..3bec69149f 100644
                  mbuf->meta_data().dumpToLog();
                  track->mPackets->signalEOS(ERROR_MALFORMED);
 diff --git a/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp b/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
-index 52b2041ea8..242c802ea7 100644
+index f4143da3b4..0aa6ce554f 100644
 --- a/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
 +++ b/media/libmediaplayerservice/nuplayer/NuPlayerDecoder.cpp
-@@ -564,6 +564,8 @@ void NuPlayer::Decoder::onShutdown(bool notifyComplete) {
+@@ -572,6 +572,8 @@ void NuPlayer::Decoder::onShutdown(bool notifyComplete) {
   * returns true if we should request more data
   */
  bool NuPlayer::Decoder::doRequestBuffers() {
@@ -734,7 +705,7 @@ index 52b2041ea8..242c802ea7 100644
      if (isDiscontinuityPending()) {
          return false;
      }
-@@ -573,6 +575,7 @@ bool NuPlayer::Decoder::doRequestBuffers() {
+@@ -581,6 +583,7 @@ bool NuPlayer::Decoder::doRequestBuffers() {
          sp<AMessage> msg = new AMessage();
          msg->setSize("buffer-ix", bufferIx);
          err = fetchInputData(msg);
@@ -742,7 +713,7 @@ index 52b2041ea8..242c802ea7 100644
          if (err != OK && err != ERROR_END_OF_STREAM) {
              // if EOS, need to queue EOS buffer
              break;
-@@ -878,6 +881,8 @@ status_t NuPlayer::Decoder::fetchInputData(sp<AMessage> &reply) {
+@@ -886,6 +889,8 @@ status_t NuPlayer::Decoder::fetchInputData(sp<AMessage> &reply) {
      bool dropAccessUnit = true;
      do {
          status_t err = mSource->dequeueAccessUnit(mIsAudio, &accessUnit);
@@ -751,7 +722,7 @@ index 52b2041ea8..242c802ea7 100644
  
          if (err == -EWOULDBLOCK) {
              return err;
-@@ -1126,6 +1131,8 @@ bool NuPlayer::Decoder::onInputBufferFetched(const sp<AMessage> &msg) {
+@@ -1134,6 +1139,8 @@ bool NuPlayer::Decoder::onInputBufferFetched(const sp<AMessage> &msg) {
  
          status_t err;
          AString errorDetailMsg;
@@ -761,10 +732,10 @@ index 52b2041ea8..242c802ea7 100644
              err = mCodec->queueSecureInputBuffer(
                      bufferIx,
 diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
-index 967c316530..c297b04e2c 100644
+index 444112171a..2fc0ceb706 100644
 --- a/media/libstagefright/CameraSource.cpp
 +++ b/media/libstagefright/CameraSource.cpp
-@@ -261,29 +261,49 @@ status_t CameraSource::isCameraColorFormatSupported(
+@@ -262,29 +262,49 @@ status_t CameraSource::isCameraColorFormatSupported(
   */
  status_t CameraSource::configureCamera(
          CameraParameters* params,
@@ -824,7 +795,7 @@ index 967c316530..c297b04e2c 100644
          return BAD_VALUE;
      } else {  // width == -1 && height == -1
          // Do not configure the camera.
-@@ -545,9 +565,10 @@ status_t CameraSource::initWithCameraAccess(
+@@ -546,9 +566,10 @@ status_t CameraSource::initWithCameraAccess(
      }
  
      // Set the camera to use the requested video frame size
@@ -837,7 +808,7 @@ index 967c316530..c297b04e2c 100644
                      frameRate))) {
          return err;
      }
-@@ -910,6 +931,16 @@ status_t CameraSource::read(
+@@ -911,6 +932,16 @@ status_t CameraSource::read(
          //       Either document why it is safe in this case or address the
          //       issue (e.g. by copying).
          *buffer = new MediaBuffer(frame->unsecurePointer(), frame->size());
@@ -854,7 +825,7 @@ index 967c316530..c297b04e2c 100644
          (*buffer)->setObserver(this);
          (*buffer)->add_ref();
          (*buffer)->meta_data().setInt64(kKeyTime, frameTime);
-@@ -1058,8 +1089,16 @@ void CameraSource::processBufferQueueFrame(BufferItem& buffer) {
+@@ -1059,8 +1090,16 @@ void CameraSource::processBufferQueueFrame(BufferItem& buffer) {
          (uint8_t*)heap->getBase() + offset);
      memset(payload, 0, sizeof(VideoNativeMetadata));
      payload->eType = kMetadataBufferTypeANWBuffer;
@@ -900,7 +871,7 @@ index b07f8f7b5e..f482ba7ff1 100644
              mEncoderDataSpace = kDefaultVideoEncoderDataSpace;
          }
 diff --git a/media/libstagefright/colorconversion/SoftwareRenderer.cpp b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
-index 4711315615..e01b96950e 100644
+index 240931591d..58b318f8e4 100644
 --- a/media/libstagefright/colorconversion/SoftwareRenderer.cpp
 +++ b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
 @@ -19,6 +19,7 @@
@@ -1115,7 +1086,7 @@ index 4711315615..e01b96950e 100644
      } else if (mColorFormat == OMX_COLOR_Format24bitRGB888) {
          uint8_t* srcPtr = (uint8_t*)data + mWidth * mCropTop * 3 + mCropLeft * 3;
 diff --git a/media/libstagefright/include/media/stagefright/CameraSource.h b/media/libstagefright/include/media/stagefright/CameraSource.h
-index e8770ed6c0..8c16759945 100644
+index fcd17b96bd..30bb091817 100644
 --- a/media/libstagefright/include/media/stagefright/CameraSource.h
 +++ b/media/libstagefright/include/media/stagefright/CameraSource.h
 @@ -265,7 +265,7 @@ private:
@@ -1128,60 +1099,71 @@ index e8770ed6c0..8c16759945 100644
  
      status_t checkVideoSize(const CameraParameters& params,
 diff --git a/services/audioflinger/AudioFlinger.cpp b/services/audioflinger/AudioFlinger.cpp
-index d2363d80b6..9bff5ef1ae 100644
+index 725e5a6de8..262461c6b1 100644
 --- a/services/audioflinger/AudioFlinger.cpp
 +++ b/services/audioflinger/AudioFlinger.cpp
-@@ -364,8 +364,12 @@ AudioFlinger::AudioFlinger()
- 
-     mMediaLogNotifier->run("MediaLogNotifier");
-     std::vector<pid_t> halPids;
--    mDevicesFactoryHal->getHalPids(&halPids);
--    mediautils::TimeCheck::setAudioHalPids(halPids);
-+    if (mDevicesFactoryHal != 0) {
-+        mDevicesFactoryHal->getHalPids(&halPids);
-+        mediautils::TimeCheck::setAudioHalPids(halPids);
-+    } else {
-+        ALOGW("Audio HAL devices factory unavailable; continuing without audio HAL pids");
-+    }
- 
-     // Notify that we have started (also called when audioserver service restarts)
-     mediametrics::LogItem(mMetricsId)
-@@ -396,7 +400,9 @@ void AudioFlinger::onFirstRef()
-     gAudioFlinger = this;  // we are already refcounted, store into atomic pointer.
- 
+@@ -303,11 +303,20 @@ void AudioFlinger::onFirstRef()
+     mDeviceEffectManager = sp<DeviceEffectManager>::make(
+             sp<IAfDeviceEffectManagerCallback>::fromExisting(this)),
      mDevicesFactoryHalCallback = new DevicesFactoryHalCallbackImpl;
 -    mDevicesFactoryHal->setCallbackOnce(mDevicesFactoryHalCallback);
+-
+-    if (mDevicesFactoryHal->getHalVersion() <= kMaxAAudioPropertyDeviceHalVersion) {
+-        mAAudioBurstsPerBuffer = getAAudioMixerBurstCountFromSystemProperty();
+-        mAAudioHwBurstMinMicros = getAAudioHardwareBurstMinUsecFromSystemProperty();
++    // mocha (A13/A14): la fabrica puede venir nula si no hay servicio de audio HAL registrado
++    // (en A13 se compensaba con el fallback a la HAL legacy en FactoryHalHidl.cpp; en A14 esa
++    // fabrica ya no existe y mocha usa el servicio HIDL audio@6.0 passthrough, doc 06).
++    // Guarda defensiva: sin ella, setCallbackOnce() sobre puntero nulo tumba audioserver.
 +    if (mDevicesFactoryHal != 0) {
 +        mDevicesFactoryHal->setCallbackOnce(mDevicesFactoryHalCallback);
-+    }
++        // MOCHA-A14 (Fase 5, entrada 44): getHalVersion() estaba FUERA de la guarda y el
++        // deref nulo tumba audioserver (tombstone_02 medido: SIGSEGV addr 0x0,
++        // AudioFlinger::onFirstRef+686). mocha usa passthrough HIDL audio@6.0, que no
++        // registra fábrica; sin ella AAudio conserva los valores de burst por defecto.
++        if (mDevicesFactoryHal->getHalVersion() <= kMaxAAudioPropertyDeviceHalVersion) {
++            mAAudioBurstsPerBuffer = getAAudioMixerBurstCountFromSystemProperty();
++            mAAudioHwBurstMinMicros = getAAudioHardwareBurstMinUsecFromSystemProperty();
++        }
+     }
  
-     if (mDevicesFactoryHal->getHalVersion() <= MAX_AAUDIO_PROPERTY_DEVICE_HAL_VERSION) {
-         mAAudioBurstsPerBuffer = getAAudioMixerBurstCountFromSystemProperty();
-@@ -2488,6 +2494,10 @@ audio_module_handle_t AudioFlinger::loadHwModule_l(const char *name)
+     mPatchPanel = IAfPatchPanel::create(sp<IAfPatchPanelCallback>::fromExisting(this));
+@@ -355,7 +364,9 @@ status_t AudioFlinger::getMmapPolicyInfos(
+         *policyInfos = it->second;
+         return NO_ERROR;
+     }
+-    if (mDevicesFactoryHal->getHalVersion() > kMaxAAudioPropertyDeviceHalVersion) {
++    // MOCHA-A14 (Fase 5, entrada 44): guarda nula de la fábrica (mismo motivo que en
++    // onFirstRef: deref latente cuando AAudio consulta políticas mmap sin fábrica HAL).
++    if (mDevicesFactoryHal != 0 && mDevicesFactoryHal->getHalVersion() > kMaxAAudioPropertyDeviceHalVersion) {
+         audio_utils::lock_guard lock(hardwareMutex());
+         for (size_t i = 0; i < mAudioHwDevs.size(); ++i) {
+             AudioHwDevice *dev = mAudioHwDevs.valueAt(i);
+@@ -2512,6 +2523,10 @@ AudioHwDevice* AudioFlinger::loadHwModule_ll(const char *name)
  
      sp<DeviceHalInterface> dev;
  
 +    if (mDevicesFactoryHal == 0) {
 +        ALOGE("loadHwModule() audio HAL devices factory unavailable; cannot load module %s", name);
-+        return AUDIO_MODULE_HANDLE_NONE;
++        return nullptr; // MOCHA-A14: AUDIO_MODULE_HANDLE_NONE (enum anónimo, audio.h:70) no es null-pointer-constant en C++ y loadHwModule_ll retorna AudioHwDevice*; el wrapper loadHwModule() ya mapea nullptr -> NONE (:2505)
 +    }
      int rc = mDevicesFactoryHal->openDevice(name, &dev);
      if (rc) {
          ALOGE("loadHwModule() error %d loading module %s", rc, name);
 diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
-index bfd3120f73..6644c9dcc7 100644
+index 2d55f39b25..c463a633e1 100644
 --- a/services/camera/libcameraservice/CameraService.cpp
 +++ b/services/camera/libcameraservice/CameraService.cpp
-@@ -1567,7 +1567,7 @@ status_t CameraService::handleEvictionsLocked(const String8& cameraId, int clien
+@@ -2165,7 +2165,7 @@ status_t CameraService::handleEvictionsLocked(const std::string& cameraId, int c
      for (const auto& i : evictedClients) {
          ALOGV("%s: Waiting for disconnect to complete for client for device %s (PID %" PRId32 ")",
-                 __FUNCTION__, i->getKey().string(), i->getOwnerId());
+                 __FUNCTION__, i->getKey().c_str(), i->getOwnerId());
 -        ret = mActiveClientManager.waitUntilRemoved(i, DEFAULT_DISCONNECT_TIMEOUT_NS);
 +        ret = mActiveClientManager.waitUntilRemoved(i, disconnectTimeoutNs());  // K-84 ✓
          if (ret == TIMED_OUT) {
              ALOGE("%s: Timed out waiting for client for device %s to disconnect, "
-                     "current clients:\n%s", __FUNCTION__, i->getKey().string(),
-@@ -1847,11 +1847,12 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const String8&
+                     "current clients:\n%s", __FUNCTION__, i->getKey().c_str(),
+@@ -2501,11 +2501,12 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
      {
          // Acquire mServiceLock and prevent other clients from connecting
          std::unique_ptr<AutoConditionLock> lock =
@@ -1196,8 +1178,8 @@ index bfd3120f73..6644c9dcc7 100644
 +                    , clientPid, (long long)(connectTimeoutNs() / 1000000));
              return STATUS_ERROR_FMT(ERROR_MAX_CAMERAS_IN_USE,
                      "Cannot open camera %s for \"%s\" (PID %d): Too many other clients connecting",
-                     cameraId.string(), clientName8.string(), clientPid);
-@@ -2089,6 +2090,40 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const String8&
+                     cameraId.c_str(), clientPackageName.c_str(), clientPid);
+@@ -2789,6 +2790,42 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
      return ret;
  }
  
@@ -1206,7 +1188,9 @@ index bfd3120f73..6644c9dcc7 100644
 + * camera.log del 2026-11-22: 'Timed out draining 1 stock capture requests ✓' tres veces y
 + * 'disconnectImpl: Shutting down in an error state ✓') y 20 s para esperar desconexiones ✓.  Con los
 + * 3 s de fabrica, la reapertura de la app rebotaba con 'Too many other clients connecting ✓' y salia
-+ * el cartel de 'Error de camara ✓'.  Acotado a proposito (3..90 s): no se puede colgar el servicio. */
++ * el cartel de 'Error de camara ✓'.  Acotado a proposito (3..90 s): no se puede colgar el servicio.
++ * Re-port A14: las declaraciones estan en CameraService.h (hunk aplicado); addOfflineClient ya usa
++ * connectTimeoutNs() (hunk aplicado en ~2801). */
 +nsecs_t CameraService::connectTimeoutNs() {
 +    static nsecs_t cached = -1;
 +    if (cached < 0) {
@@ -1235,10 +1219,10 @@ index bfd3120f73..6644c9dcc7 100644
 +    return cached;
 +}
 +
- status_t CameraService::addOfflineClient(String8 cameraId, sp<BasicClient> offlineClient) {
+ status_t CameraService::addOfflineClient(const std::string &cameraId,
+         sp<BasicClient> offlineClient) {
      if (offlineClient.get() == nullptr) {
-         return BAD_VALUE;
-@@ -2097,7 +2132,7 @@ status_t CameraService::addOfflineClient(String8 cameraId, sp<BasicClient> offli
+@@ -2798,7 +2835,7 @@ status_t CameraService::addOfflineClient(const std::string &cameraId,
      {
          // Acquire mServiceLock and prevent other clients from connecting
          std::unique_ptr<AutoConditionLock> lock =
@@ -1248,10 +1232,10 @@ index bfd3120f73..6644c9dcc7 100644
          if (lock == nullptr) {
              ALOGE("%s: (PID %d) rejected (too many other clients connecting)."
 diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
-index 70293f4c5b..847e9c4b37 100644
+index 8822cd37cf..9300e8ee7b 100644
 --- a/services/camera/libcameraservice/CameraService.h
 +++ b/services/camera/libcameraservice/CameraService.h
-@@ -91,6 +91,23 @@ public:
+@@ -98,6 +98,23 @@ public:
      // 1 second busy timeout when other clients are disconnecting
      static const nsecs_t DEFAULT_DISCONNECT_TIMEOUT_NS = 1000000000;
  
@@ -1276,12 +1260,12 @@ index 70293f4c5b..847e9c4b37 100644
      static const size_t DEFAULT_EVENT_LOG_LENGTH = 100;
  
 diff --git a/services/camera/libcameraservice/CameraServiceWatchdog.cpp b/services/camera/libcameraservice/CameraServiceWatchdog.cpp
-index e101dd32b0..ca122737d6 100644
+index 1c1bd246bb..17468c49f4 100644
 --- a/services/camera/libcameraservice/CameraServiceWatchdog.cpp
 +++ b/services/camera/libcameraservice/CameraServiceWatchdog.cpp
-@@ -18,8 +18,42 @@
- 
- #include "CameraServiceWatchdog.h"
+@@ -20,8 +20,44 @@
+ #include "android/set_abort_message.h"
+ #include "utils/CameraServiceProxyWrapper.h"
  
 +#include <cutils/properties.h>
 +#include <stdlib.h>
@@ -1303,6 +1287,8 @@ index e101dd32b0..ca122737d6 100644
 + * 'persist.vendor.cameraservice.watchdog_extra_cycles' (ciclos extra; por defecto 350 = 35 s
 + * extra, 0 deja el comportamiento stock) y, al cruzar el plazo base, se avisa por log para no
 + * perder el detector de cuelgues reales.
++ * Re-port A14: el contador ahora es mTidMap[tid].cycles (uint32_t) en vez de
++ * tidToCycleCounterMap[tid]; el techo se compara antes del abortMessage/abort() de A14.
 + */
 +static size_t mochaCiclosExtra()
 +{
@@ -1322,27 +1308,27 @@ index e101dd32b0..ca122737d6 100644
  bool CameraServiceWatchdog::threadLoop()
  {
      {
-@@ -41,6 +75,15 @@ bool CameraServiceWatchdog::threadLoop()
-             tidToCycleCounterMap[currentThreadId]++;
+@@ -43,6 +79,15 @@ bool CameraServiceWatchdog::threadLoop()
+             mTidMap[currentThreadId].cycles++;
  
-             if (tidToCycleCounterMap[currentThreadId] >= mMaxCycles) {
+             if (mTidMap[currentThreadId].cycles >= mMaxCycles) {
 +                const size_t techo = mMaxCycles + mochaCiclosExtra();
-+                if (tidToCycleCounterMap[currentThreadId] < techo) {
-+                    if (tidToCycleCounterMap[currentThreadId] == mMaxCycles) {
++                if (mTidMap[currentThreadId].cycles < techo) {
++                    if (mTidMap[currentThreadId].cycles == mMaxCycles) {
 +                        ALOGE("CameraServiceWatchdog: el hilo %d lleva %d ms dentro de una llamada a la camara; en este aparato el HAL tarda eso de verdad, no se aborta aun (techo %d ms) (K-102) ✓",
-+                              currentThreadId, (int) (mMaxCycles * mCycleLengthMs),
++                              (int) currentThreadId, (int) (mMaxCycles * mCycleLengthMs),
 +                              (int) (techo * mCycleLengthMs));
 +                    }
 +                    continue;
 +                }
-                 ALOGW("CameraServiceWatchdog triggering abort for pid: %d", getpid());
-                 // We use abort here so we can get a tombstone for better
-                 // debugging.
+                 std::string abortMessage = getAbortMessage(mTidMap[currentThreadId].functionName);
+                 android_set_abort_message(abortMessage.c_str());
+                 ALOGW("CameraServiceWatchdog triggering abort for pid: %d tid: %d", getpid(),
 diff --git a/services/camera/libcameraservice/api1/client2/Parameters.cpp b/services/camera/libcameraservice/api1/client2/Parameters.cpp
-index 50f1a7a87a..5e50261b70 100644
+index aa3d1bbbf4..96519a459c 100644
 --- a/services/camera/libcameraservice/api1/client2/Parameters.cpp
 +++ b/services/camera/libcameraservice/api1/client2/Parameters.cpp
-@@ -961,7 +961,15 @@ status_t Parameters::initialize(CameraDeviceBase *device) {
+@@ -968,7 +968,15 @@ status_t Parameters::initialize(CameraDeviceBase *device) {
      }
  
      // Set up initial state for non-Camera.Parameters state variables
@@ -1360,7 +1346,7 @@ index 50f1a7a87a..5e50261b70 100644
      videoBufferMode = hardware::ICamera::VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV;
      playShutterSound = true;
 diff --git a/services/camera/libcameraservice/common/Camera2ClientBase.cpp b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
-index bf6be64ac9..b6b3828e7e 100644
+index a126f619de..aa43fcadae 100644
 --- a/services/camera/libcameraservice/common/Camera2ClientBase.cpp
 +++ b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
 @@ -19,6 +19,7 @@
@@ -1432,40 +1418,41 @@ index bf6be64ac9..b6b3828e7e 100644
  // Interface used by CameraService
  
  template <typename TClientBase>
-@@ -136,7 +191,27 @@ status_t Camera2ClientBase<TClientBase>::initializeImpl(TProviderPtr providerPtr
+@@ -135,7 +190,28 @@ status_t Camera2ClientBase<TClientBase>::initializeImpl(TProviderPtr providerPtr
          return NO_INIT;
      }
  
 -    res = mDevice->initialize(providerPtr, monitorTags);
-+    /* K-82: reintento acotado (ver la explicacion arriba del todo del fichero) ✓ */
++    /* K-82: reintento acotado (ver la explicacion arriba del todo del fichero) ✓
++     * Re-port A14: mCameraIdStr es std::string (se usa .c_str(), no .string() como en A13). */
 +    for (int intento = 1;; intento++) {
 +        res = mDevice->initialize(providerPtr, monitorTags);
 +        if (res == OK) {
 +            if (intento > 1) {
 +                ALOGI("%s: Camera %s: initialize OK al intento %d (K-82) ✓",
-+                      __FUNCTION__, TClientBase::mCameraIdStr.string(), intento);
++                      __FUNCTION__, TClientBase::mCameraIdStr.c_str(), intento);
 +            }
 +            break;
 +        }
 +        if (intento >= mochaIntentosInicializar()) {
 +            ALOGE("%s: Camera %s: initialize fallo %d veces (%s, %d); se propaga el error ✓",
-+                  __FUNCTION__, TClientBase::mCameraIdStr.string(), intento, strerror(-res), res);
++                  __FUNCTION__, TClientBase::mCameraIdStr.c_str(), intento, strerror(-res), res);
 +            break;
 +        }
 +        const useconds_t pausa = mochaPausaReintento();  // K-85 ✓
 +        ALOGW("%s: Camera %s: initialize fallo (%s, %d); reintento %d/%d en %d ms (K-82/K-85) ✓",
-+              __FUNCTION__, TClientBase::mCameraIdStr.string(), strerror(-res), res,
++              __FUNCTION__, TClientBase::mCameraIdStr.c_str(), strerror(-res), res,
 +              intento + 1, mochaIntentosInicializar(), (int)(pausa / 1000));
 +        usleep(pausa);
 +    }
      if (res != OK) {
          ALOGE("%s: Camera %s: unable to initialize device: %s (%d)",
-                 __FUNCTION__, TClientBase::mCameraIdStr.string(), strerror(-res), res);
+                 __FUNCTION__, TClientBase::mCameraIdStr.c_str(), strerror(-res), res);
 diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
-index 43f92a9927..3e3f4f3f34 100644
+index 15e2755a98..2fb0cdb08c 100644
 --- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
 +++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
-@@ -509,6 +509,16 @@ status_t CameraProviderManager::setUpVendorTags() {
+@@ -652,6 +652,16 @@ status_t CameraProviderManager::setUpVendorTags() {
      sp<VendorTagDescriptorCache> tagCache = new VendorTagDescriptorCache();
  
      for (auto& provider : mProviders) {
@@ -1483,10 +1470,10 @@ index 43f92a9927..3e3f4f3f34 100644
      }
  
 diff --git a/services/camera/libcameraservice/device3/hidl/HidlCamera3Device.cpp b/services/camera/libcameraservice/device3/hidl/HidlCamera3Device.cpp
-index c675c6349e..46fb7c8e5f 100644
+index f2e618fba4..698b46edd6 100644
 --- a/services/camera/libcameraservice/device3/hidl/HidlCamera3Device.cpp
 +++ b/services/camera/libcameraservice/device3/hidl/HidlCamera3Device.cpp
-@@ -1145,14 +1145,25 @@ status_t HidlCamera3Device::HidlHalInterface::configureStreams(
+@@ -1166,14 +1166,25 @@ status_t HidlCamera3Device::HidlHalInterface::configureStreams(
  
          if (dstStream->getOriginalFormat() != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED) {
              dstStream->setFormatOverride(false);

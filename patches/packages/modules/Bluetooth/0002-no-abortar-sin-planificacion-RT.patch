@@ -1,58 +1,59 @@
 diff --git a/system/btif/src/btif_a2dp_sink.cc b/system/btif/src/btif_a2dp_sink.cc
-index 9d52524b4b..32c9726d38 100644
+index 8e0083b014..a8c2ce315d 100644
 --- a/system/btif/src/btif_a2dp_sink.cc
 +++ b/system/btif/src/btif_a2dp_sink.cc
-@@ -196,10 +196,9 @@ bool btif_a2dp_sink_init() {
+@@ -196,9 +196,10 @@ bool btif_a2dp_sink_init() {
  
    /* Schedule the rest of the operations */
    if (!btif_a2dp_sink_cb.worker_thread.EnableRealTimeScheduling()) {
--#if defined(OS_ANDROID)
--    LOG(FATAL) << __func__
--               << ": Failed to increase A2DP decoder thread priority";
+-#if defined(__ANDROID__)
+-    log::fatal("Failed to increase A2DP decoder thread priority");
 -#endif
-+    // mocha (A13): mismo criterio que en btu_task.cc / btif_a2dp_source.cc.
-+    LOG(WARNING) << __func__
-+                 << ": Failed to increase A2DP decoder thread priority";
++    // mocha (A13/A14): mismo criterio que en main_thread.cc / btif_a2dp_source.cc.
++    // Re-port A14: la API es log::warn (antes LOG(FATAL) con guarda OS_ANDROID);
++    // kernel 3.10 sin RT planificable -> degradar a warning, no abortar.
++    log::warn("Failed to increase A2DP decoder thread priority");
    }
    btif_a2dp_sink_cb.worker_thread.DoInThread(
        FROM_HERE, base::BindOnce(btif_a2dp_sink_init_delayed));
 diff --git a/system/btif/src/btif_a2dp_source.cc b/system/btif/src/btif_a2dp_source.cc
-index 4ca2c8c265..43e1f4c559 100644
+index 6b6555ec88..61fb5cc678 100644
 --- a/system/btif/src/btif_a2dp_source.cc
 +++ b/system/btif/src/btif_a2dp_source.cc
-@@ -364,9 +364,9 @@ bool btif_a2dp_source_startup(void) {
+@@ -373,9 +373,9 @@ bool btif_a2dp_source_startup(void) {
  static void btif_a2dp_source_startup_delayed() {
-   LOG_INFO("%s: state=%s", __func__, btif_a2dp_source_cb.StateStr().c_str());
+   log::info("state={}", btif_a2dp_source_cb.StateStr());
    if (!btif_a2dp_source_thread.EnableRealTimeScheduling()) {
--#if defined(OS_ANDROID)
--    LOG(FATAL) << __func__ << ": unable to enable real time scheduling";
+-#if defined(__ANDROID__)
+-    log::fatal("unable to enable real time scheduling");
 -#endif
-+    // mocha (A13): ver btu_task.cc: sin RT planificable el FATAL mataba el arranque de
-+    // la pila. WARNING y seguimos sin prioridad RT.
-+    LOG(WARNING) << __func__ << ": unable to enable real time scheduling";
++    // mocha (A13/A14): ver main_thread.cc: sin RT planificable el FATAL mataba el
++    // arranque de la pila. WARNING y seguimos sin prioridad RT.
++    log::warn("unable to enable real time scheduling");
    }
    if (!bluetooth::audio::a2dp::init(&btif_a2dp_source_thread)) {
      if (btif_av_is_a2dp_offload_enabled()) {
-diff --git a/system/stack/btu/btu_task.cc b/system/stack/btu/btu_task.cc
-index 5f3260763f..1a0319bfa4 100644
---- a/system/stack/btu/btu_task.cc
-+++ b/system/stack/btu/btu_task.cc
-@@ -121,11 +121,13 @@ void main_thread_start_up() {
-     LOG(FATAL) << __func__ << ": unable to start btu message loop thread.";
+diff --git a/system/stack/btu/main_thread.cc b/system/stack/btu/main_thread.cc
+index a2cdd7bac6..ba3cfe9498 100644
+--- a/system/stack/btu/main_thread.cc
++++ b/system/stack/btu/main_thread.cc
+@@ -70,11 +70,14 @@ void main_thread_start_up() {
+     log::fatal("unable to start btu message loop thread.");
    }
    if (!main_thread.EnableRealTimeScheduling()) {
--#if defined(OS_ANDROID)
--    LOG(FATAL) << __func__ << ": unable to enable real time scheduling";
+-#if defined(__ANDROID__)
+-    log::fatal("unable to enable real time scheduling");
 -#else
--    LOG(ERROR) << __func__ << ": unable to enable real time scheduling";
+-    log::error("unable to enable real time scheduling");
 -#endif
-+    // mocha (A13): Tegra T124 + kernel 3.10: el proceso bluetooth no puede ponerse en
++    // mocha (A13/A14): Tegra T124 + kernel 3.10: el proceso bluetooth no puede ponerse en
 +    // planificacion RT (sin CAP_SYS_NICE efectiva y con cgroups v1 sin cpu.rt_runtime_us).
-+    // A13 aborta el proceso aqui ('FATAL:btu_task.cc unable to enable real time
++    // A13 aborta el proceso aqui ('FATAL: main_thread.cc unable to enable real time
 +    // scheduling') y Bluetooth no arranca nunca. Se degrada a WARNING: la pila funciona
 +    // sin prioridad RT. El kernel ademas apaga CONFIG_RT_GROUP_SCHED
 +    // (patches/kernel/xiaomi/mocha/0001) para no llegar a este punto.
-+    LOG(WARNING) << __func__ << ": unable to enable real time scheduling";
++    // Re-port A14: btu_task.cc se renombro a main_thread.cc y la API es log::warn.
++    log::warn("unable to enable real time scheduling");
    }
  }
  

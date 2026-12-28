@@ -1,26 +1,37 @@
 diff --git a/system/gd/hal/hci_hal_android_hidl.cc b/system/gd/hal/hci_hal_android_hidl.cc
-index ffb75ff1f2..6213e39f02 100644
+index daef43372e..8b3c3b6efb 100644
 --- a/system/gd/hal/hci_hal_android_hidl.cc
 +++ b/system/gd/hal/hci_hal_android_hidl.cc
-@@ -209,10 +209,19 @@ class HciHalHidl : public HciHal {
+@@ -422,6 +422,16 @@ class HciHalHidl : public HciHal {
  
      auto get_service_alarm = new os::Alarm(GetHandler());
      get_service_alarm->Schedule(
-+        // MOCHA-A13: 500 ms es inasumible en este hardware. El HAL (AOSP @1.1 sobre nuestro
-+        // @1.0-impl + libbt-vendor de Broadcom) esta registrado en el arranque y responde
-+        // ("BluetoothHci::initialize_1_1()", "get_local_address: Trying /data/mocha_btmacaddr.txt"),
++        // MOCHA-A13/A14: 500 ms es inasumible en este hardware. El HAL (AOSP @1.1 sobre nuestro
++        // @1.0-impl + libbt-vendor de Broadcom) esta registrado en el arranque y responde,
 +        // pero la primera obtencion del transporte HIDL + la puesta en marcha del blob
 +        // (bcmdhd/uim, bajada de firmware por UART) pasa holgadamente de medio segundo, la
 +        // alarma dispara despues y com.android.bluetooth aborta en bucle:
 +        //   "Unable to get a Bluetooth service after 500ms, start the HAL before starting Bluetooth"
 +        // (16 abortos en la ventana del boot_log del 28-11). Se sube a 10 s: sigue siendo una
 +        // guarda contra "HAL no declarado", pero no mata un arranque lento.
++        // Re-port A14: se anadio una rama emulator (cutf) antes del FATAL; se cambia el
++        // timeout y los dos mensajes (el de LOG_ERROR del emulator tambien).
          BindOnce([] {
+           const std::string kBoardProperty = "ro.product.board";
+           const std::string kCuttlefishBoard = "cutf";
+@@ -429,12 +439,12 @@ class HciHalHidl : public HciHal {
+           bool emulator = board_name.has_value() && board_name.value() == kCuttlefishBoard;
+           if (emulator) {
+             LOG_ERROR("board_name: %s", board_name.value().c_str());
+-            LOG_ERROR("Unable to get a Bluetooth service after 500ms, start the HAL before starting Bluetooth");
++            LOG_ERROR("Unable to get a Bluetooth service after 10s, start the HAL before starting Bluetooth");
+             return;
+           }
 -          LOG_ALWAYS_FATAL("Unable to get a Bluetooth service after 500ms, start the HAL before starting Bluetooth");
 +          LOG_ALWAYS_FATAL("Unable to get a Bluetooth service after 10s, start the HAL before starting Bluetooth");
          }),
 -        std::chrono::milliseconds(500));
 +        std::chrono::milliseconds(10000));
  
-     bt_hci_1_1_ = IBluetoothHci::getService();
+     bt_hci_1_1_ = IBluetoothHci_1_1::getService();
  

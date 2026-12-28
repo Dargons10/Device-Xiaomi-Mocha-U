@@ -1,8 +1,8 @@
 diff --git a/core/java/android/os/Build.java b/core/java/android/os/Build.java
-index 0b956f8bf9e0..9df7ded3e5e6 100755
+index 3977bdf413d9..98cbe2a31464 100755
 --- a/core/java/android/os/Build.java
 +++ b/core/java/android/os/Build.java
-@@ -1249,7 +1249,15 @@ public class Build {
+@@ -1314,7 +1314,15 @@ public class Build {
       */
      public static boolean isBuildConsistent() {
          // Don't care on eng builds.  Incremental build may trigger false negative.
@@ -18,9 +18,9 @@ index 0b956f8bf9e0..9df7ded3e5e6 100755
 +        if (IS_ENG || IS_USERDEBUG) return true;
  
          if (IS_TREBLE_ENABLED) {
-             // If we can run this code, the device should already pass AVB.
+             int result = VintfObject.verifyBuildAtBoot();
 diff --git a/core/jni/com_android_internal_os_KernelSingleProcessCpuThreadReader.cpp b/core/jni/com_android_internal_os_KernelSingleProcessCpuThreadReader.cpp
-index dfae68429f6d..fcad56eca1b3 100644
+index be9013bec08e..bfb172c77a29 100644
 --- a/core/jni/com_android_internal_os_KernelSingleProcessCpuThreadReader.cpp
 +++ b/core/jni/com_android_internal_os_KernelSingleProcessCpuThreadReader.cpp
 @@ -21,6 +21,8 @@
@@ -68,10 +68,10 @@ index dfae68429f6d..fcad56eca1b3 100644
          return freqCount;
      }
 diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
-index 687e9be078ed..5d07b2a0ce47 100644
+index aed3b8279045..73920957958f 100644
 --- a/core/res/res/values/config.xml
 +++ b/core/res/res/values/config.xml
-@@ -4951,6 +4951,10 @@
+@@ -5554,6 +5554,10 @@
      <string-array name="config_biometric_sensors" translatable="false" >
          <!-- <item>0:2:15</item>  ID0:Fingerprint:Strong -->
      </string-array>
@@ -82,23 +82,11 @@ index 687e9be078ed..5d07b2a0ce47 100644
      <!--If true, allows the device to load udfps components on older HIDL implementations -->
      <bool name="allow_test_udfps" translatable="false" >false</bool>
  
-diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
-index f8d500cd86d0..d8cab4943082 100644
---- a/core/res/res/values/symbols.xml
-+++ b/core/res/res/values/symbols.xml
-@@ -2722,6 +2722,7 @@
- 
-   <java-symbol type="string" name="config_biometric_prompt_ui_package" />
-   <java-symbol type="array" name="config_biometric_sensors" />
-+  <java-symbol type="array" name="config_biometric_protected_package_names" />
-   <java-symbol type="bool" name="allow_test_udfps" />
-   <java-symbol type="array" name="config_udfps_sensor_props" />
-   <java-symbol type="array" name="config_sfps_sensor_props" />
 diff --git a/libs/hwui/jni/Typeface.cpp b/libs/hwui/jni/Typeface.cpp
-index d86d9ee56f4c..1f0e02d6da69 100644
+index 209b35c5537c..e2197f367e5f 100644
 --- a/libs/hwui/jni/Typeface.cpp
 +++ b/libs/hwui/jni/Typeface.cpp
-@@ -162,11 +162,23 @@ static void Typeface_registerGenericFamily(JNIEnv *env, jobject, jstring familyN
+@@ -150,11 +150,23 @@ static void Typeface_registerGenericFamily(JNIEnv *env, jobject, jstring familyN
  #ifdef __ANDROID__
  
  static bool getVerity(const std::string& path) {
@@ -124,7 +112,7 @@ index d86d9ee56f4c..1f0e02d6da69 100644
      // Validity check.
      if ((out.stx_attributes_mask & STATX_ATTR_VERITY) == 0) {
 diff --git a/libs/hwui/renderthread/EglManager.cpp b/libs/hwui/renderthread/EglManager.cpp
-index 02257db9df6a..00d96705deb3 100644
+index 2904dfe76f40..84d57f19c7f5 100644
 --- a/libs/hwui/renderthread/EglManager.cpp
 +++ b/libs/hwui/renderthread/EglManager.cpp
 @@ -34,6 +34,14 @@
@@ -142,7 +130,7 @@ index 02257db9df6a..00d96705deb3 100644
  // Android-specific addition that is used to show when frames began in systrace
  EGLAPI void EGLAPIENTRY eglBeginFrame(EGLDisplay dpy, EGLSurface surface);
  
-@@ -514,7 +522,9 @@ void EglManager::destroy() {
+@@ -535,7 +543,9 @@ void EglManager::destroy() {
      }
      eglMakeCurrent(mEglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
      eglTerminate(mEglDisplay);
@@ -154,10 +142,10 @@ index 02257db9df6a..00d96705deb3 100644
      mEglDisplay = EGL_NO_DISPLAY;
      mEglContext = EGL_NO_CONTEXT;
 diff --git a/libs/hwui/renderthread/RenderThread.cpp b/libs/hwui/renderthread/RenderThread.cpp
-index 01b956cb3dd5..c20baf663b55 100644
+index a024aeb285f9..80e68a3badae 100644
 --- a/libs/hwui/renderthread/RenderThread.cpp
 +++ b/libs/hwui/renderthread/RenderThread.cpp
-@@ -494,8 +494,14 @@ bool RenderThread::isCurrent() {
+@@ -518,8 +518,14 @@ bool RenderThread::isCurrent() {
  void RenderThread::preload() {
      // EGL driver is always preloaded only if HWUI renders with GL.
      if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaGL) {
@@ -236,44 +224,34 @@ index fbebbdcb8761..8a9f4640c806 100644
      }
  
      return size;
-diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/fragment/CollapsedStatusBarFragment.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/fragment/CollapsedStatusBarFragment.java
-index 7e54867710c6..3a0931ae57a7 100644
---- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/fragment/CollapsedStatusBarFragment.java
-+++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/fragment/CollapsedStatusBarFragment.java
-@@ -398,6 +398,9 @@ public class CollapsedStatusBarFragment extends Fragment implements CommandQueue
- 
-     @Override
-     public void onTuningChanged(String key, String newValue) {
-+        if (getContext() == null) {
-+            return;
-+        }
-         boolean wasClockBlacklisted = mIsClockBlacklisted;
-         mIsClockBlacklisted = StatusBarIconController.getIconHideList(
-                 mContext, newValue).contains("clock");
 diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
-index 864ea43c8b01..03b78d66851d 100644
+index 076bda80487e..c22e68476b07 100644
 --- a/services/core/java/com/android/server/display/DisplayPowerController.java
 +++ b/services/core/java/com/android/server/display/DisplayPowerController.java
-@@ -658,7 +658,13 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+@@ -636,7 +636,17 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
  
-         setUpAutoBrightness(resources, handler);
+         setUpAutoBrightness(context, handler);
  
--        mColorFadeEnabled = !ActivityManager.isLowRamDeviceStatic();
+-        mColorFadeEnabled = mInjector.isColorFadeEnabled()
 +        /* Tegra124 (mocha): the ColorFade surface stalls on the EGL blob at
 +           screen-off (dequeueBuffer to SurfaceFlinger never returns while
 +           e.g. a media scan saturates I/O), wedging the PowerManagerService
 +           handler until the watchdog soft-reboots system_server. Default it
-+           off here; opt back in with persist.sys.display.color_fade=1. */
++           off here; opt back in with persist.sys.display.color_fade=1.
++           Re-port A14: el default stock ahora vive en mInjector.isColorFadeEnabled()
++           (= !ActivityManager.isLowRamDeviceStatic(), la misma expresion que A13)
++           y se suma el chequeo config_displayColorFadeDisabled; la guarda de mocha
++           (property, default 0 = apagado) se aplica delante de ambas. */
 +        mColorFadeEnabled = SystemProperties.getInt("persist.sys.display.color_fade", 0) != 0
-+                && !ActivityManager.isLowRamDeviceStatic();
++                && mInjector.isColorFadeEnabled()
+                 && !resources.getBoolean(
+                   com.android.internal.R.bool.config_displayColorFadeDisabled);
          mColorFadeFadesConfig = resources.getBoolean(
-                 com.android.internal.R.bool.config_animateScreenLights);
- 
 diff --git a/services/core/java/com/android/server/location/gnss/hal/GnssNative.java b/services/core/java/com/android/server/location/gnss/hal/GnssNative.java
-index 1fa56bc3e055..51fef7452bac 100644
+index bdd488581817..045eed73f7cb 100644
 --- a/services/core/java/com/android/server/location/gnss/hal/GnssNative.java
 +++ b/services/core/java/com/android/server/location/gnss/hal/GnssNative.java
-@@ -29,6 +29,7 @@ import android.location.GnssStatus;
+@@ -30,6 +30,7 @@ import android.location.GnssStatus;
  import android.location.Location;
  import android.os.Binder;
  import android.os.SystemClock;
@@ -281,7 +259,7 @@ index 1fa56bc3e055..51fef7452bac 100644
  import android.util.Log;
  
  import com.android.internal.annotations.GuardedBy;
-@@ -325,6 +326,24 @@ public class GnssNative {
+@@ -323,6 +324,24 @@ public class GnssNative {
  
      private static synchronized void initializeHal() {
          if (!sGnssHalInitialized) {
@@ -306,7 +284,7 @@ index 1fa56bc3e055..51fef7452bac 100644
              if (sGnssHal == null) {
                  sGnssHal = new GnssHal();
              }
-@@ -339,7 +358,7 @@ public class GnssNative {
+@@ -337,7 +356,7 @@ public class GnssNative {
       */
      public static synchronized boolean isSupported() {
          initializeHal();
@@ -316,10 +294,10 @@ index 1fa56bc3e055..51fef7452bac 100644
  
      /**
 diff --git a/services/core/java/com/android/server/power/Notifier.java b/services/core/java/com/android/server/power/Notifier.java
-index 44f2786ba4cf..4a4b7f3532e7 100644
+index d423e901ccc0..675e64471f40 100644
 --- a/services/core/java/com/android/server/power/Notifier.java
 +++ b/services/core/java/com/android/server/power/Notifier.java
-@@ -886,7 +886,7 @@ public class Notifier {
+@@ -1006,7 +1006,7 @@ public class Notifier {
              final String soundPath = Settings.Global.getString(mContext.getContentResolver(),
                      wireless ? Settings.Global.WIRELESS_CHARGING_STARTED_SOUND
                              : Settings.Global.CHARGING_STARTED_SOUND);
@@ -328,28 +306,11 @@ index 44f2786ba4cf..4a4b7f3532e7 100644
                  return;
              }
  
-diff --git a/services/core/java/com/android/server/wm/TaskSnapshotPersister.java b/services/core/java/com/android/server/wm/TaskSnapshotPersister.java
-index 03098e3eaca9..0301cef610fa 100644
---- a/services/core/java/com/android/server/wm/TaskSnapshotPersister.java
-+++ b/services/core/java/com/android/server/wm/TaskSnapshotPersister.java
-@@ -419,6 +419,12 @@ class TaskSnapshotPersister {
-             }
- 
-             final Bitmap swBitmap = bitmap.copy(Config.ARGB_8888, false /* isMutable */);
-+            if (swBitmap == null) {
-+                // Hardware readback can fail transiently on legacy EGL drivers;
-+                // skip persisting this snapshot instead of crashing.
-+                Slog.e(TAG, "Failed to copy task snapshot to a software bitmap");
-+                return false;
-+            }
- 
-             final File file = getHighResolutionBitmapFile(mTaskId, mUserId);
-             try {
 diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
-index 779cec6b7396..5d91735e85a0 100644
+index f339ea81bbae..3be1b257353f 100644
 --- a/services/core/java/com/android/server/wm/WindowManagerService.java
 +++ b/services/core/java/com/android/server/wm/WindowManagerService.java
-@@ -1011,9 +1011,9 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -980,9 +980,9 @@ public class WindowManagerService extends IWindowManager.Stub
      PowerManager mPowerManager;
      PowerManagerInternal mPowerManagerInternal;
  

@@ -1,8 +1,8 @@
 diff --git a/src/com/android/camera/CameraActivity.java b/src/com/android/camera/CameraActivity.java
-index 3c676cba7..3db2d63d9 100644
+index 3093b2584..bb81e8921 100644
 --- a/src/com/android/camera/CameraActivity.java
 +++ b/src/com/android/camera/CameraActivity.java
-@@ -1239,6 +1239,14 @@ public class CameraActivity extends QuickActivity
+@@ -1201,6 +1201,14 @@ public class CameraActivity extends QuickActivity
              return;
          }
  
@@ -17,7 +17,7 @@ index 3c676cba7..3db2d63d9 100644
          // Don't show capture indicator in Photo Sphere.
          // TODO: Don't reach into resources to figure out the current mode.
          final int photosphereModuleId = getApplicationContext().getResources().getInteger(
-@@ -1430,6 +1438,54 @@ public class CameraActivity extends QuickActivity
+@@ -1391,6 +1399,54 @@ public class CameraActivity extends QuickActivity
                  }
              };
  
@@ -72,7 +72,7 @@ index 3c676cba7..3db2d63d9 100644
      @Override
      public void onNewIntentTasks(Intent intent) {
          onModeSelected(getModeIndex());
-@@ -1448,7 +1504,8 @@ public class CameraActivity extends QuickActivity
+@@ -1409,7 +1465,8 @@ public class CameraActivity extends QuickActivity
          mSoundPlayer = new SoundPlayer(mAppContext);
          mFeatureConfig = OneCameraFeatureConfigCreator.createDefault(getContentResolver(),
                  getServices().getMemoryManager());
@@ -83,10 +83,10 @@ index 3c676cba7..3db2d63d9 100644
          if (!mHasCriticalPermissions) {
              Log.v(TAG, "onCreate: Missing critical permissions.");
 diff --git a/src/com/android/camera/CaptureModule.java b/src/com/android/camera/CaptureModule.java
-index 1068bcf52..ab4c89985 100644
+index 32417f60e..655541c24 100644
 --- a/src/com/android/camera/CaptureModule.java
 +++ b/src/com/android/camera/CaptureModule.java
-@@ -1294,6 +1294,26 @@ public class CaptureModule extends CameraModule implements
+@@ -1324,6 +1324,26 @@ public class CaptureModule extends CameraModule implements
          }
  
          Size previewBufferSize = mCamera.pickPreviewSize(mPictureSize, mUI.getActivity());
@@ -351,13 +351,13 @@ index 7f42aaac7..166ac5d08 100644
          exif.setTagValue(ExifInterface.TAG_PIXEL_X_DIMENSION, new Integer(newWidth));
          exif.setTagValue(ExifInterface.TAG_PIXEL_Y_DIMENSION, new Integer(newHeight));
 diff --git a/src/com/android/camera/Storage.java b/src/com/android/camera/Storage.java
-index bc8d1bcfa..aac20cdeb 100644
+index 066ac3e11..d52a07ce3 100644
 --- a/src/com/android/camera/Storage.java
 +++ b/src/com/android/camera/Storage.java
-@@ -131,11 +131,56 @@ public class Storage {
+@@ -131,11 +131,58 @@ public class Storage {
              int height, String mimeType) throws IOException {
  
-         if (data.length >= 0) {
+         if (data.length > 0) {
 +            /* mocha (10-11-2026, medido): aqui se decodificaba nuestro JPEG a Bitmap y luego
 +             * addImageToMediaStore -> writeBitmap -> exif.writeExif(bitmap, os) ->
 +             * bmap.compress(Bitmap.CompressFormat.JPEG, 90, s).  Resultado medido en
@@ -366,7 +366,9 @@ index bc8d1bcfa..aac20cdeb 100644
 +             * 1:1 que producia el adapter se VOLVIA A CODIFICAR (doble JPEG, perdida).
 +             * Ahora los bytes se vuelcan TAL CUAL y el EXIF se inserta encima con
 +             * ExifInterface.writeExif(byte[], OutputStream) (linea 798: s.write(jpeg,0,len),
-+             * sin re-codificar). */
++             * sin re-codificar).
++             * Re-port A14: la guarda de upstream es '> 0' (en el arbol 20.0 era '>= 0'); se
++             * conserva la de A14 y el resolver.delete pasa a su firma de 3 argumentos. */
 +            return addImageBytesToMediaStore(resolver, title, date, location, orientation, data,
 +                    width, height, mimeType, exif);
 +        }
@@ -401,7 +403,7 @@ index bc8d1bcfa..aac20cdeb 100644
 +            Log.e(TAG, "mocha: fallo escribiendo el JPEG verbatim (" + th + "), se prueba la via "
 +                    + "clasica con Bitmap", th);
 +            if (uri != null) {
-+                resolver.delete(uri, null);
++                resolver.delete(uri, null, null);
 +            }
              Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
              return addImageToMediaStore(resolver, title, date, location, orientation, data.length,
@@ -412,7 +414,7 @@ index bc8d1bcfa..aac20cdeb 100644
      }
  
      /**
-@@ -292,9 +337,63 @@ public class Storage {
+@@ -292,9 +339,64 @@ public class Storage {
      public Uri updateImage(Uri imageUri, ContentResolver resolver, String title, long date,
             Location location, int orientation, ExifInterface exif,
             byte[] jpeg, int width, int height, String mimeType) throws IOException {
@@ -427,7 +429,8 @@ index bc8d1bcfa..aac20cdeb 100644
 +         * calidad 90 (la nuestra es 88), APP2 'ICC_PROFILE' de 552 B y 551719 -> 531264 bytes:
 +         * el JPEG nativo 1:1 del sensor se VOLVIA A CODIFICAR.  Ahora los bytes se vuelcan TAL
 +         * CUAL y el EXIF se inserta encima (ExifInterface.writeExif(byte[], OutputStream)).
-+         * Si la escritura directa falla se cae a la via clasica con Bitmap para no perder foto. */
++         * Si la escritura directa falla se cae a la via clasica con Bitmap para no perder foto.
++         * Re-port A14: misma estructura que 20.0 (isSessionUri/maps/writeBitmap existen). */
 +        Uri resultUri = imageUri;
 +        if (isSessionUri(imageUri)) {
 +            resultUri = addImageBytesToMediaStore(resolver, title, date, location, orientation,
@@ -479,7 +482,7 @@ index bc8d1bcfa..aac20cdeb 100644
      }
  
      private Uri generateUniquePlaceholderUri() {
-@@ -343,15 +442,23 @@ public class Storage {
+@@ -343,15 +445,23 @@ public class Storage {
      private boolean createDirectoryIfNeeded(String filePath) {
          File parentFile = new File(filePath).getParentFile();
  
@@ -511,7 +514,7 @@ index bc8d1bcfa..aac20cdeb 100644
      }
  
      /** Updates the image values in MediaStore. */
-@@ -459,20 +566,12 @@ public class Storage {
+@@ -459,20 +569,12 @@ public class Storage {
              return UNAVAILABLE;
          }
  
@@ -539,7 +542,7 @@ index bc8d1bcfa..aac20cdeb 100644
  
      /**
 diff --git a/src/com/android/camera/VideoModule.java b/src/com/android/camera/VideoModule.java
-index abbae5265..eefab4df3 100644
+index 68c68d6a1..7cbde08a7 100644
 --- a/src/com/android/camera/VideoModule.java
 +++ b/src/com/android/camera/VideoModule.java
 @@ -814,6 +814,16 @@ public class VideoModule extends CameraModule
@@ -647,10 +650,10 @@ index 87090ae25..cd505764a 100644
              registerWideAngleModule(moduleManager, res.getInteger(R.integer.camera_mode_panorama),
                      SettingsScopeNamespaces.PANORAMA);
 diff --git a/src/com/android/camera/one/v2/Camera2OneCameraManagerImpl.java b/src/com/android/camera/one/v2/Camera2OneCameraManagerImpl.java
-index d1e0b5b8d..07f66f691 100644
+index be5ddc93c..92cdc0860 100644
 --- a/src/com/android/camera/one/v2/Camera2OneCameraManagerImpl.java
 +++ b/src/com/android/camera/one/v2/Camera2OneCameraManagerImpl.java
-@@ -193,6 +193,17 @@ public class Camera2OneCameraManagerImpl implements OneCameraManager {
+@@ -209,6 +209,17 @@ public class Camera2OneCameraManagerImpl extends CameraManager.AvailabilityCallb
              }
          } catch (CameraAccessException ex) {
              Log.w(TAG, "Unable to get camera ID", ex);
@@ -683,10 +686,10 @@ index 8f2fb6a89..4889fbd36 100644
      }
  
 diff --git a/src/com/android/camera/processing/imagebackend/TaskCompressImageToJpeg.java b/src/com/android/camera/processing/imagebackend/TaskCompressImageToJpeg.java
-index 7a2caf9fb..9791feffc 100644
+index 3c70c0f16..729176d2d 100644
 --- a/src/com/android/camera/processing/imagebackend/TaskCompressImageToJpeg.java
 +++ b/src/com/android/camera/processing/imagebackend/TaskCompressImageToJpeg.java
-@@ -182,8 +182,18 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
+@@ -183,8 +183,18 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
                      if (exifPixelXDimension == null || exifPixelYDimension == null) {
                          Log.w(TAG,
                                  "Cannot parse EXIF for image dimensions, passing 0x0 dimensions");
@@ -707,7 +710,7 @@ index 7a2caf9fb..9791feffc 100644
                          // calculate crop from exif info with image proxy width/height
                          safeCrop = guaranteedSafeCrop(img.proxy,
                                  rotateBoundingBox(img.crop, combinedRotationFromSensorToJpeg));
-@@ -203,7 +213,15 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
+@@ -204,7 +214,15 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
                              imageHeight,
                              img.proxy.getFormat(), safeCrop);
  
@@ -724,7 +727,7 @@ index 7a2caf9fb..9791feffc 100644
                          // Crop the image
                          resultImage = new TaskImage(
                                  exifDerivedRotation,
-@@ -220,6 +238,8 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
+@@ -221,6 +239,8 @@ public class TaskCompressImageToJpeg extends TaskJpegEncode {
                          compressedData.rewind();
                      } else {
                          // Pass-though the JPEG data
@@ -783,10 +786,10 @@ index b1f1fbf19..1a3f72139 100644
          ByteArrayOutputStream stream = new ByteArrayOutputStream();
  
 diff --git a/src/com/android/camera/util/ExifUtil.java b/src/com/android/camera/util/ExifUtil.java
-index 18150a0c8..881f6742e 100644
+index 5fae24984..9a8689fa1 100644
 --- a/src/com/android/camera/util/ExifUtil.java
 +++ b/src/com/android/camera/util/ExifUtil.java
-@@ -162,16 +162,26 @@ public class ExifUtil {
+@@ -168,16 +168,26 @@ public class ExifUtil {
          addExifTag(ExifInterface.TAG_FOCAL_LENGTH, rational(focalLength, FOCAL_LENGTH_PRECISION));
  
          // Flash mode

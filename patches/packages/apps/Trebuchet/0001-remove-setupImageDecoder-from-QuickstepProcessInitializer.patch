@@ -1,14 +1,14 @@
 diff --git a/quickstep/src/com/android/quickstep/QuickstepProcessInitializer.java b/quickstep/src/com/android/quickstep/QuickstepProcessInitializer.java
-index 50066bb4d3..379cbc03a2 100644
+index 61f6be287a..850b25fe77 100644
 --- a/quickstep/src/com/android/quickstep/QuickstepProcessInitializer.java
 +++ b/quickstep/src/com/android/quickstep/QuickstepProcessInitializer.java
-@@ -23,16 +23,17 @@ import android.os.Build;
- import android.os.RemoteException;
+@@ -21,16 +21,17 @@ import android.os.Looper;
+ import android.os.Trace;
  import android.os.UserManager;
  import android.util.Log;
 -import android.graphics.ImageDecoder;
-+// mocha (A13): fuera el import de ImageDecoder. Ver el comentario del metodo
-+// setupImageDecoder(), eliminado mas abajo: el decodificador no esta disponible en la
++// mocha (A14): fuera el import de ImageDecoder. Ver el comentario de la llamada a
++// setupImageDecoder(), eliminada mas abajo: el decodificador no esta disponible en la
 +// pila grafica de T124 y Quickstep moria al iniciarse.
  import android.view.ThreadedRenderer;
  
@@ -16,30 +16,20 @@ index 50066bb4d3..379cbc03a2 100644
  import com.android.launcher3.MainProcessInitializer;
 -import com.android.launcher3.R;
 +// mocha: fuera `com.android.launcher3.R` y `java.util.Set`: los usaba solo
-+// setupImageDecoder(), ahora eliminado (import sin usar -> lint/`-Werror`).
++// setupImageDecoder(), ahora eliminada (import sin usar -> lint/`-Werror`).
  import com.android.systemui.shared.system.InteractionJankMonitorWrapper;
  
 -import java.util.Set;
 -
  @SuppressWarnings("unused")
- @TargetApi(Build.VERSION_CODES.R)
  public class QuickstepProcessInitializer extends MainProcessInitializer {
-@@ -67,7 +68,10 @@ public class QuickstepProcessInitializer extends MainProcessInitializer {
-         ThreadedRenderer.setContextPriority(
-                 ThreadedRenderer.EGL_CONTEXT_PRIORITY_HIGH_IMG);
+ 
+@@ -73,18 +74,10 @@ public class QuickstepProcessInitializer extends MainProcessInitializer {
+                     call.descriptor + " called on mainthread under " + call.activeTrace));
+         }
  
 -        setupImageDecoder(context);
-+        // mocha: fuera setupImageDecoder(context). En T124/A13 el path de ImageDecoder
-+        // (ImageDecoder.setDefaultProcessListener + LauncherProcessImageListener) no esta
-+        // soportado por la pila grafica/gralloc de este device y Quickstep abortaba al
-+        // arrancar. Mismo criterio que en 19.1 (patches-ul y patches/Trebuchet).
- 
-         // Enable binder tracing on system server for calls originating from Launcher
-         try {
-@@ -76,15 +80,4 @@ public class QuickstepProcessInitializer extends MainProcessInitializer {
-             Log.e(TAG, "Unable to enable binder tracing", e);
-         }
-     }
+-    }
 -
 -    private void setupImageDecoder(Context context) {
 -        // Limit the max memory usage.
@@ -50,5 +40,10 @@ index 50066bb4d3..379cbc03a2 100644
 -                R.array.allowed_image_mime_types));
 -        ImageDecoder.setDefaultProcessListener(
 -                new LauncherProcessImageListener(maxMemoryBytes, allowedMimeTypes));
--    }
++        // mocha: fuera setupImageDecoder(context). En T124 el path de ImageDecoder
++        // (ImageDecoder.setDefaultProcessListener + LauncherProcessImageListener) no esta
++        // soportado por la pila grafica/gralloc de este device y Quickstep abortaba al
++        // arrancar. Mismo criterio que en 19.1/20.0 (patches-ul y registro de parches).
+     }
+ 
  }
