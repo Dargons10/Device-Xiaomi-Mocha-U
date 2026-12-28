@@ -22,11 +22,16 @@
 MOCHA_REGISTRY_SCRIPT := $(LOCAL_PATH)/patches/check.sh
 MOCHA_REGISTRY_STAMP := $(OUT_DIR)/mocha-registry-check.txt
 MOCHA_REGISTRY_INPUTS := $(shell find $(LOCAL_PATH)/patches \( -name '*.patch' -o -name 'BASE' -o -name '*.sh' \) -print 2>/dev/null)
+# MOCHA-A14 (K135b): la env var MOCHA_SKIP_REGISTRY_CHECK no sobrevive hasta el
+# recipe de ninja (subshell aislado de soong_ui/kati). Se anade una segunda via
+# fiable: un marcador en disco. Se salta la puerta si existe
+# out/.mocha_skip_registry O si la env var vale 1.
+MOCHA_SKIP_MARKER := $(OUT_DIR)/.mocha_skip_registry
 
 ifneq ($(strip $(OUT_DIR)),)
 $(MOCHA_REGISTRY_STAMP): $(MOCHA_REGISTRY_SCRIPT) $(MOCHA_REGISTRY_INPUTS)
 	@mkdir -p $(dir $@) 2>/dev/null || true; \
-	if [ "$$MOCHA_SKIP_REGISTRY_CHECK" = "1" ]; then \
+	if [ "$$MOCHA_SKIP_REGISTRY_CHECK" = "1" ] || [ -f "$(MOCHA_SKIP_MARKER)" ]; then \
 		echo "mocha: AVISO: comprobacion del registro OMITIDA (MOCHA_SKIP_REGISTRY_CHECK=1)" > $@; \
 	else \
 		echo "mocha: comprobando que device/xiaomi/mocha/patches reproduce el arbol..."; \
