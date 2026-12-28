@@ -1,0 +1,175 @@
+From 9e4c2a7b1d8f3e6c5a0b9d2f7e4c1a8b5d6f3e2c Mon Sep 17 00:00:00 2001
+From: Dargons10 <jdamr2p@gmail.com>
+Date: Wed, 16 Dec 2026 08:05:00 +0100
+Subject: [PATCH] composer 2.1/allocator 2.0: shim atomic con ruta vendor-style (/vendor/lib)
+ + link libvndksupport
+
+Blobs NVIDIA 2015 (hwcomposer.tegra.so/gralloc.tegra.so, md5 4365e70d4f8818537ec6feaf696a60c5,
+idénticos en A13) fallan su dlopen RTLD_NOW por android_atomic_* (eliminados de bionic) ->
+composer exit 1 -> su `onrestart restart surfaceflinger` mata SF (y vía SF al zygote) en bucle:
+sin animación.
+
+Secuencia medida en boots #14-#17 (/cache/boot_log.txt):
+- K-107 (`setenv LD_PRELOAD` por rc): INEFICAZ en boot #15 (stderr del servicio -> /dev/null).
+- K-108 (dlopen normal en main): preload OK pero símbolos INVISIBLES en boot #16: hardware.c
+  carga los blobs vía android_load_sphal_library -> namespace vendor; el shim quedó en el ns
+  principal del proceso.
+- K-109 (android_load_sphal_library = misma función que carga el blob): MEDIDO INSUFICIENTE
+  en boot #17: get_vendor_namespace() (linker.cpp) solo encuentra el ns exportado "default"
+  en estos procesos ("Could not load ... from default namespace"), y ese ns solo acepta rutas
+  /vendor/... (el propio blob /vendor/lib/hw/ carga allí). Con el shim en
+  /system/vendor/lib/... el android_dlopen_ext fallaba y el fallback dlopen lo dejaba en el ns
+  principal: "cannot locate symbol android_atomic_acquire_load" pese a "preload OK".
+
+Fix K-111 (este parche): cargar el shim en este orden -- (1) android_load_sphal_library con
+ruta vendor-style /vendor/lib/libshim_atomic.so (symlink rootdir vendor -> /system/vendor),
+(2) sphal con /system/vendor/lib/..., (3) fallbacks dlopen de ambas rutas; registrar qué rama
+tuvo éxito ("mocha: libshim_atomic preload OK (<rama>)"). + libvndksupport en shared_libs de
+ambos bp.
+
+Contenido del registro: git diff de worktree (4 ficheros limpios; regla 1: sin commits).
+
+---
+diff --git a/graphics/allocator/2.0/default/Android.bp b/graphics/allocator/2.0/default/Android.bp
+index 2ca9c869ff..e31920ca63 100644
+--- a/graphics/allocator/2.0/default/Android.bp
++++ b/graphics/allocator/2.0/default/Android.bp
+@@ -42,5 +42,6 @@ cc_binary {
+         "libhidlbase",
+         "liblog",
+         "libutils",
++        "libvndksupport",
+     ],
+ }
+diff --git a/graphics/allocator/2.0/default/service.cpp b/graphics/allocator/2.0/default/service.cpp
+index bc0539a617..5c55db6ce7 100644
+--- a/graphics/allocator/2.0/default/service.cpp
++++ b/graphics/allocator/2.0/default/service.cpp
+@@ -16,6 +16,9 @@
+ 
+ #define LOG_TAG "android.hardware.graphics.allocator@2.0-service"
+ 
++#include <dlfcn.h>
++#include <vndksupport/linker.h>
++
+ #include <android/hardware/graphics/allocator/2.0/IAllocator.h>
+ 
+ #include <hidl/LegacySupport.h>
+@@ -24,5 +27,41 @@ using android::hardware::defaultPassthroughServiceImplementation;
+ using android::hardware::graphics::allocator::V2_0::IAllocator;
+ 
+ int main() {
++    // MOCHA-A14 (entrada 62): gralloc.tegra.so referencia android_atomic_inc/dec/
++    // acquire_load/release_store (mismo problema que composer; medido boot #15).
++    // Shim con RTLD_GLOBAL antes del hw_get_module del passthrough (patrón probado:
++    // CameraWrapper loadGlobalShims; setenv LD_PRELOAD por rc fue INEFICAZ).
++    {
++        // K-109 (entrada 63): android_load_sphal_library = mismo namespace que el blob
++        // (patrón CameraWrapper; el dlopen normal del K-108 dejaba el shim invisible
++        // para gralloc.tegra.so -- medido boot #16). Fallback dlopen = rama sistema
++        // de linker.cpp:64-82.
++        // mocha K-111 (A14, entrada 66): la ruta del shim debe ser del estilo
++        // vendor (/vendor/lib/...): el unico namespace exportado que encuentran
++        // sphal/vendor en estos procesos es "default" (medido boot #17: "Could
++        // not load ... from default namespace"), y ese namespace solo acepta
++        // rutas /vendor/... (el propio blob /vendor/lib/hw/ carga ahi). Con
++        // /system/vendor/... el android_dlopen_ext fallaba y el fallback dlopen
++        // dejaba el shim en el namespace principal, invisible para el blob
++        // ("cannot locate symbol android_atomic_acquire_load" con shim "OK").
++        // Se registra que rama tuvo exito (diagnostico boot #18).
++        void *h = android_load_sphal_library("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++        const char *via = h ? "sphal:/vendor/lib" : nullptr;
++        if (!h) {
++            h = android_load_sphal_library("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "sphal:/system/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/system/vendor/lib";
++        }
++        ALOGI("mocha: libshim_atomic preload %s (%s)", h ? "OK (grupo GLOBAL)" : "FALLIDO",
++              via ? via : dlerror());
++    }
++
+     return defaultPassthroughServiceImplementation<IAllocator>(4);
+ }
+diff --git a/graphics/composer/2.1/default/Android.bp b/graphics/composer/2.1/default/Android.bp
+index 91d9b0d4db..c1c5e90520 100644
+--- a/graphics/composer/2.1/default/Android.bp
++++ b/graphics/composer/2.1/default/Android.bp
+@@ -29,6 +29,7 @@ cc_binary {
+         "libhidlbase",
+         "libhwc2on1adapter",
+         "libhwc2onfbadapter",
++        "libvndksupport",
+         "liblog",
+         "libsync",
+         "libutils",
+diff --git a/graphics/composer/2.1/default/service.cpp b/graphics/composer/2.1/default/service.cpp
+index 1276d2df7e..52c304aa29 100644
+--- a/graphics/composer/2.1/default/service.cpp
++++ b/graphics/composer/2.1/default/service.cpp
+@@ -18,6 +18,9 @@
+ 
+ #include <sched.h>
+ 
++#include <dlfcn.h>
++#include <vndksupport/linker.h>
++
+ #include <android/hardware/graphics/composer/2.1/IComposer.h>
+ 
+ #include <binder/ProcessState.h>
+@@ -28,6 +31,49 @@ using android::hardware::graphics::composer::V2_1::IComposer;
+ using android::hardware::graphics::composer::V2_1::passthrough::HwcLoader;
+ 
+ int main() {
++    // MOCHA-A14 (entrada 62): hwcomposer.tegra.so (blob NVIDIA 2015, md5 4365e70d...)
++    // referencia android_atomic_acquire_load/store/release_store (eliminados de
++    // bionic) y su dlopen RTLD_NOW los exige del grupo GLOBAL del namespace default
++    // (medido boot #14/#15). El setenv LD_PRELOAD por rc se midió INEFICAZ (boot
++    // #15: idéntico error; el stderr del servicio va a /dev/null). Shim cargado
++    // explícitamente con RTLD_GLOBAL ANTES de que HwcLoader haga hw_get_module --
++    // patrón probado: CameraWrapper loadGlobalShims (OK en boot #14/#15). Ruta real
++    // de esta legacy no-Treble (/vendor es symlink de /system/vendor).
++    {
++        // K-109 (entrada 63): android_load_sphal_library usa el MISMO namespace que
++        // los blobs (hardware.c:107 llama a la misma función; en procesos vendor aplica
++        // ANDROID_DLEXT_USE_NAMESPACE con el ns vendor "default" -- linker.cpp:64-82).
++        // El dlopen normal del K-108 dejaba el shim en el ns principal del proceso:
++        // preload OK pero INVISIBLE para el blob (medido boot #16: vndksupport sigue
++        // sin localizar android_atomic_* tras "preload OK"). El fallback dlopen replica
++        // la rama sistema de linker.cpp (cae a dlopen si no hay ns vendor).
++        // mocha K-111 (A14, entrada 66): la ruta del shim debe ser del estilo
++        // vendor (/vendor/lib/...): el unico namespace exportado que encuentran
++        // sphal/vendor en estos procesos es "default" (medido boot #17: "Could
++        // not load ... from default namespace"), y ese namespace solo acepta
++        // rutas /vendor/... (el propio blob /vendor/lib/hw/ carga ahi). Con
++        // /system/vendor/... el android_dlopen_ext fallaba y el fallback dlopen
++        // dejaba el shim en el namespace principal, invisible para el blob
++        // ("cannot locate symbol android_atomic_acquire_load" con shim "OK").
++        // Se registra que rama tuvo exito (diagnostico boot #18).
++        void *h = android_load_sphal_library("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++        const char *via = h ? "sphal:/vendor/lib" : nullptr;
++        if (!h) {
++            h = android_load_sphal_library("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "sphal:/system/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/system/vendor/lib";
++        }
++        ALOGI("mocha: libshim_atomic preload %s (%s)", h ? "OK (grupo GLOBAL)" : "FALLIDO",
++              via ? via : dlerror());
++    }
++
+     // the conventional HAL might start binder services
+     android::ProcessState::initWithDriver("/dev/vndbinder");
+     android::ProcessState::self()->setThreadPoolMaxThreadCount(4);

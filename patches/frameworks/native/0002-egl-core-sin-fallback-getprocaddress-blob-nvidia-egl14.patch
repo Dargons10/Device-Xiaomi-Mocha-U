@@ -1,0 +1,32 @@
+diff --git a/opengl/libs/EGL/Loader.cpp b/opengl/libs/EGL/Loader.cpp
+index 9dea4eb717..8939b6bf46 100644
+--- a/opengl/libs/EGL/Loader.cpp
++++ b/opengl/libs/EGL/Loader.cpp
+@@ -713,13 +713,20 @@ void Loader::initialize_api(void* dso, egl_connection_t* cnx, uint32_t mask) {
+             char const * name = *api;
+             __eglMustCastToProperFunctionPointerType f =
+                 (__eglMustCastToProperFunctionPointerType)dlsym(dso, name);
+-            if (f == nullptr) {
+-                // couldn't find the entry-point, use eglGetProcAddress()
+-                f = getProcAddress(name);
+-                if (f == nullptr) {
+-                    f = (__eglMustCastToProperFunctionPointerType)nullptr;
+-                }
+-            }
++            /* MOCHA-A14 (entrada 55): sin fallback a eglGetProcAddress() para las
++             * entradas core. El blob NVIDIA de mocha (Tegra K1 R21.8, EGL 1.4) NO
++             * exporta las funciones 1.5 de plataforma (eglGetPlatformDisplay,
++             * eglCreatePlatformWindowSurface/PixmapSurface, eglCreateImage/
++             * DestroyImage, eglCreateSync...: 34 simbolos medidos con
++             * llvm-objdump -T) y su eglGetProcAddress devolvia un puntero BASURA
++             * para nombres desconocidos; ese basura llenaba la ranura de cnx->egl
++             * y las comprobaciones de nulidad (egl_display.cpp:221 y la lista
++             * "critical API" de :322) pasaban con basura: sin degradacion a 1.4,
++             * surfaceflinger moria con SIGSEGV al saltar al puntero basura
++             * (tombstone_47: getPlatformDisplay+682, pc 0xff1f,
++             * r0=0x3141=EGL_PLATFORM_ANDROID_KHR; boot #10). Con dlsym-only las
++             * ausentes quedan NULL -> la version degrada a 1.4 y las rutas 1.4
++             * (eglGetDisplay / eglCreateWindowSurface) si estan en el blob. */
+             *curr++ = f;
+             api++;
+         }

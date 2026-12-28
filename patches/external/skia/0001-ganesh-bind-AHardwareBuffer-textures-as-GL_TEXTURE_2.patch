@@ -1,0 +1,112 @@
+From f1a27175e1e895dd5936dbf8480cbdb170abc05a Mon Sep 17 00:00:00 2001
+From: mocha <build@local>
+Date: Tue, 8 Dec 2026 13:30:00 +0800
+Subject: [PATCH] ganesh: bind AHardwareBuffer textures as GL_TEXTURE_2D on
+ request
+
+Skia binds every non-renderable AHardwareBuffer as GL_TEXTURE_EXTERNAL_OES.
+Ganesh has no shader path that converts an external YUV texture to RGB, so a
+video layer wrapped that way cannot be sampled correctly - with the Tegra EGL
+blob it samples as flat red, which is what gallery playback and video
+thumbnails looked like.
+
+The blob binds the same EGLImages to GL_TEXTURE_2D and converts in hardware,
+so add an opt-in switch (debug.re.legacy_egl) that asks for a plain 2D
+texture on both the bind target and the backend format side; the two must
+agree or the backend texture is unsampleable. The property is read per call
+so it can be flipped on a running device, and unset behaviour is exactly
+upstream.
+
+Carried as instrumentation while the chroma problem is worked on: with the
+switch on, composition of the video layer still shows the decoded frame wrong,
+so this alone does not fix playback.
+
+Change-Id: I117e43d71f55be9ba50876f3f8757ec8ecbfaf2a
+---
+diff --git a/src/gpu/ganesh/gl/AHardwareBufferGL.cpp b/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
+index 678c15d..68d396d 100644
+--- a/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
++++ b/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
+@@ -20,6 +20,7 @@
+ #include "src/gpu/ganesh/gl/GrGLUtil.h"
+ 
+ #include <android/hardware_buffer.h>
++#include <sys/system_properties.h>
+ #include <EGL/egl.h>
+ #include <EGL/eglext.h>
+ #include <GLES/gl.h>
+@@ -30,34 +31,53 @@
+ 
+ namespace GrAHardwareBufferUtils {
+ 
++// [mocha 2026-12-08] Ganesh has no shader path that turns an external (YUV)
++// texture into RGB, so a video layer wrapped as GL_TEXTURE_EXTERNAL_OES can be
++// created but never sampled correctly - with the Tegra EGL blob it samples as
++// flat red, which is what gallery playback looked like. The same blob happily
++// binds those EGLImages to GL_TEXTURE_2D and converts in hardware, so when
++// debug.re.legacy_egl is set we ask for a plain 2D texture on both the bind and
++// the backend format side. Read per call so it can be toggled without a build;
++// unset behaves exactly like upstream.
++static bool useTexture2DForHardwareBuffers() {
++    char value[PROP_VALUE_MAX] = {};
++    if (__system_property_get("debug.re.legacy_egl", value) <= 0) {
++        return false;
++    }
++    return value[0] == '1' || value[0] == 't' || value[0] == 'T' || value[0] == 'y' ||
++           value[0] == 'Y';
++}
++
+ GrBackendFormat GetGLBackendFormat(GrDirectContext* dContext,
+                                    uint32_t bufferFormat, bool requireKnownFormat) {
+     GrBackendApi backend = dContext->backend();
+     if (backend != GrBackendApi::kOpenGL) {
+         return GrBackendFormat();
+     }
++    const GrGLenum target =
++            useTexture2DForHardwareBuffers() ? GR_GL_TEXTURE_2D : GR_GL_TEXTURE_EXTERNAL;
+     switch (bufferFormat) {
+         //TODO: find out if we can detect, which graphic buffers support GR_GL_TEXTURE_2D
+         case AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM:
+         case AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM:
+-            return GrBackendFormats::MakeGL(GR_GL_RGBA8, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_RGBA8, target);
+         case AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT:
+-            return GrBackendFormats::MakeGL(GR_GL_RGBA16F, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_RGBA16F, target);
+         case AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM:
+-            return GrBackendFormats::MakeGL(GR_GL_RGB565, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_RGB565, target);
+         case AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM:
+-            return GrBackendFormats::MakeGL(GR_GL_RGB10_A2, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_RGB10_A2, target);
+         case AHARDWAREBUFFER_FORMAT_R8G8B8_UNORM:
+-            return GrBackendFormats::MakeGL(GR_GL_RGB8, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_RGB8, target);
+ #if __ANDROID_API__ >= 33
+         case AHARDWAREBUFFER_FORMAT_R8_UNORM:
+-            return GrBackendFormats::MakeGL(GR_GL_R8, GR_GL_TEXTURE_EXTERNAL);
++            return GrBackendFormats::MakeGL(GR_GL_R8, target);
+ #endif
+         default:
+             if (requireKnownFormat) {
+                 return GrBackendFormat();
+             } else {
+-                return GrBackendFormats::MakeGL(GR_GL_RGBA8, GR_GL_TEXTURE_EXTERNAL);
++                return GrBackendFormats::MakeGL(GR_GL_RGBA8, target);
+             }
+     }
+     SkUNREACHABLE;
+@@ -143,7 +163,12 @@ static GrBackendTexture make_gl_backend_texture(
+         return GrBackendTexture();
+     }
+ 
+-    GrGLuint target = isRenderable ? GR_GL_TEXTURE_2D : GR_GL_TEXTURE_EXTERNAL;
++    // [mocha 2026-12-08] Must agree with the target GetGLBackendFormat chose: a
++    // backend texture whose format says EXTERNAL but whose GL target is 2D (or
++    // the other way round) cannot be sampled by Ganesh at all.
++    GrGLuint target = (isRenderable || useTexture2DForHardwareBuffers())
++                              ? GR_GL_TEXTURE_2D
++                              : GR_GL_TEXTURE_EXTERNAL;
+ 
+     if (!dContext->priv().caps()->shaderCaps()->fExternalTextureSupport) {
+         // The extension OES_EGL_image_external is mandatory for an

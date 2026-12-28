@@ -1,8 +1,8 @@
 diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
-index ed0bca28f5..90d67db799 100644
+index 59eb7285a7..9effa28558 100644
 --- a/libs/binder/Parcel.cpp
 +++ b/libs/binder/Parcel.cpp
-@@ -36,6 +36,7 @@
+@@ -37,6 +37,7 @@
  #include <binder/IPCThreadState.h>
  #include <binder/Parcel.h>
  #include <binder/ProcessState.h>
@@ -10,19 +10,24 @@ index ed0bca28f5..90d67db799 100644
  #include <binder/Stability.h>
  #include <binder/Status.h>
  #include <binder/TextOutput.h>
-@@ -77,11 +78,28 @@ static size_t pad_size(size_t s) {
- 
- namespace android {
+@@ -100,11 +101,33 @@ using namespace android::binder::impl;
+ using binder::borrowed_fd;
+ using binder::unique_fd;
  
 +// mocha: newer Parcel bookkeeping lives here so that the object itself keeps the
 +// 48-byte layout that the stock 32-bit NVIDIA/Tegra clients assume.
++// Re-port A14: A14 reestructuro Parcel (KernelFields/RpcFields viven dentro de un
++// std::variant); el variant se queda inline y lo que se va al heap son los 16 bytes
++// de bookkeeping frio: mError, mOwner, mReserved y los 4 bools. Ver Parcel.h para
++// la razon y la aritmetica del layout inline (4x4 data + 28 variant + 4 mState = 48).
 +struct Parcel::ParcelState {
-+    // mocha: en A13 getOpenAshmemSize() se calcula recorriendo mObjects, asi que el contador
-+    // mOpenAshmemSize que traia el estado ya no se usa; no se arrastra.
-+    mutable sp<RpcSession> mSession;
-+    size_t mWorkSourceRequestHeaderPosition = 0;
-+    bool mRequestHeaderPresent = false;
-+    mutable bool mDeallocZero = false;
++    status_t            mError = NO_ERROR;
++    release_func        mOwner = nullptr;
++    size_t              mReserved = 0;
++    bool                mAllowFds = true;
++    bool                mDeallocZero = false;
++    bool                mEnforceNoDataAvail = true;
++    bool                mServiceFuzzing = false;
 +};
 +
  // many things compile this into prebuilts on the stack
@@ -41,38 +46,16 @@ index ed0bca28f5..90d67db799 100644
  #endif
  
  static std::atomic<size_t> gParcelGlobalAllocCount;
-@@ -188,7 +206,7 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
-             if (status != OK) return status;
-             uint64_t address;
-             // TODO(b/167966510): need to undo this if the Parcel is not sent
--            status = mSession->state()->onBinderLeaving(mSession, binder, &address);
-+            status = mState->mSession->state()->onBinderLeaving(mState->mSession, binder, &address);
-             if (status != OK) return status;
-             status = writeUint64(address);
-             if (status != OK) return status;
-@@ -260,7 +278,7 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
- status_t Parcel::unflattenBinder(sp<IBinder>* out) const
- {
-     if (isForRpc()) {
--        LOG_ALWAYS_FATAL_IF(mSession == nullptr, "RpcSession required to read from remote parcel");
-+        LOG_ALWAYS_FATAL_IF(mState->mSession == nullptr, "RpcSession required to read from remote parcel");
- 
-         int32_t isPresent;
-         status_t status = readInt32(&isPresent);
-@@ -271,10 +289,10 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
-         if (isPresent & 1) {
-             uint64_t addr;
-             if (status_t status = readUint64(&addr); status != OK) return status;
--            if (status_t status = mSession->state()->onBinderEntering(mSession, addr, &binder);
-+            if (status_t status = mState->mSession->state()->onBinderEntering(mState->mSession, addr, &binder);
-                 status != OK)
-                 return status;
--            if (status_t status = mSession->state()->flushExcessBinderRefs(mSession, addr, binder);
-+            if (status_t status = mState->mSession->state()->flushExcessBinderRefs(mState->mSession, addr, binder);
-                 status != OK)
-                 return status;
+@@ -200,7 +223,7 @@ static void release_object(const sp<ProcessState>& proc, const flat_binder_objec
+             return;
          }
-@@ -303,7 +321,7 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
+         case BINDER_TYPE_FD: {
+-            // note: this path is not used when mOwner, so the tag is also released
++            // note: this path is not used when mState->mOwner, so the tag is also released
+             // in 'closeFileDescriptors'
+             if (obj.cookie != 0) { // owned
+                 FdTagClose(obj.handle, who);
+@@ -388,7 +411,7 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
  
  // ---------------------------------------------------------------------------
  
@@ -81,7 +64,7 @@ index ed0bca28f5..90d67db799 100644
  {
      LOG_ALLOC("Parcel %p: constructing", this);
      initState();
-@@ -312,6 +330,8 @@ Parcel::Parcel()
+@@ -397,6 +420,8 @@ Parcel::Parcel()
  Parcel::~Parcel()
  {
      freeDataNoInit();
@@ -90,16 +73,51 @@ index ed0bca28f5..90d67db799 100644
      LOG_ALLOC("Parcel %p: destroyed", this);
  }
  
-@@ -413,7 +433,7 @@ status_t Parcel::setData(const uint8_t* buffer, size_t len)
+@@ -610,7 +635,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+                     flat->handle = fcntl(flat->handle, F_DUPFD_CLOEXEC, 0);
+                     flat->cookie = 1;
+                     kernelFields->mHasFds = kernelFields->mFdsKnown = true;
+-                    if (!mAllowFds) {
++                    if (!mState->mAllowFds) {
+                         err = FDS_NOT_ALLOWED;
+                     }
+                 }
+@@ -664,7 +689,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+                     continue;
+                 }
  
- status_t Parcel::appendFrom(const Parcel *parcel, size_t offset, size_t len)
+-                if (!mAllowFds) {
++                if (!mState->mAllowFds) {
+                     return FDS_NOT_ALLOWED;
+                 }
+ 
+@@ -722,21 +747,21 @@ status_t Parcel::compareDataInRange(size_t thisOffset, const Parcel& other, size
+ 
+ bool Parcel::allowFds() const
  {
--    if (mSession != parcel->mSession) {
-+    if (mState->mSession != parcel->mState->mSession) {
-         ALOGE("Cannot append Parcel from one context to another. They may be different formats, "
-               "and objects are specific to a context.");
-         return BAD_TYPE;
-@@ -647,7 +667,7 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
+-    return mAllowFds;
++    return mState->mAllowFds;
+ }
+ 
+ bool Parcel::pushAllowFds(bool allowFds)
+ {
+-    const bool origValue = mAllowFds;
++    const bool origValue = mState->mAllowFds;
+     if (!allowFds) {
+-        mAllowFds = false;
++        mState->mAllowFds = false;
+     }
+     return origValue;
+ }
+ 
+ void Parcel::restoreAllowFds(bool lastValue)
+ {
+-    mAllowFds = lastValue;
++    mState->mAllowFds = lastValue;
+ }
+ 
+ bool Parcel::hasFileDescriptors() const
+@@ -860,7 +885,7 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
  
  void Parcel::markSensitive() const
  {
@@ -108,62 +126,242 @@ index ed0bca28f5..90d67db799 100644
  }
  
  void Parcel::markForBinder(const sp<IBinder>& binder) {
-@@ -663,19 +683,19 @@ void Parcel::markForRpc(const sp<RpcSession>& session) {
+@@ -872,7 +897,7 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
+ }
+ 
+ void Parcel::markForRpc(const sp<RpcSession>& session) {
+-    LOG_ALWAYS_FATAL_IF(mData != nullptr && mOwner == nullptr,
++    LOG_ALWAYS_FATAL_IF(mData != nullptr && mState->mOwner == nullptr,
                          "format must be set before data is written OR on IPC data");
  
-     LOG_ALWAYS_FATAL_IF(session == nullptr, "markForRpc requires session");
--    mSession = session;
-+    mState->mSession = session;
+     mVariantFields.emplace<RpcFields>(session);
+@@ -1016,7 +1041,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+ 
+         // fuzzers skip this check, because it is for protecting the underlying ABI, but
+         // we don't want it to reduce our coverage
+-        if (header != kHeader && !mServiceFuzzing) {
++        if (header != kHeader && !mState->mServiceFuzzing) {
+             ALOGE("Expecting header 0x%x but found 0x%x. Mixing copies of libbinder?", kHeader,
+                   header);
+             return false;
+@@ -1035,7 +1060,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+             (!len || !memcmp(parcel_interface, interface, len * sizeof (char16_t)))) {
+         return true;
+     } else {
+-        if (mServiceFuzzing) {
++        if (mState->mServiceFuzzing) {
+             // ignore. Theoretically, this could cause a few false positives, because
+             // people could assume things about getInterfaceDescriptor if they pass
+             // this point, but it would be extremely fragile. It's more important that
+@@ -1051,19 +1076,19 @@ bool Parcel::enforceInterface(const char16_t* interface,
  }
  
- bool Parcel::isForRpc() const {
--    return mSession != nullptr;
-+    return mState->mSession != nullptr;
+ void Parcel::setEnforceNoDataAvail(bool enforceNoDataAvail) {
+-    mEnforceNoDataAvail = enforceNoDataAvail;
++    mState->mEnforceNoDataAvail = enforceNoDataAvail;
  }
  
- void Parcel::updateWorkSourceRequestHeaderPosition() const {
-     // Only update the request headers once. We only want to point
-     // to the first headers read/written.
--    if (!mRequestHeaderPresent) {
--        mWorkSourceRequestHeaderPosition = dataPosition();
--        mRequestHeaderPresent = true;
-+    if (!mState->mRequestHeaderPresent) {
-+        mState->mWorkSourceRequestHeaderPosition = dataPosition();
-+        mState->mRequestHeaderPresent = true;
+ void Parcel::setServiceFuzzing() {
+-    mServiceFuzzing = true;
++    mState->mServiceFuzzing = true;
+ }
+ 
+ bool Parcel::isServiceFuzzing() const {
+-    return mServiceFuzzing;
++    return mState->mServiceFuzzing;
+ }
+ 
+ binder::Status Parcel::enforceNoDataAvail() const {
+-    if (!mEnforceNoDataAvail) {
++    if (!mState->mEnforceNoDataAvail) {
+         return binder::Status::ok();
      }
- }
  
-@@ -709,12 +729,12 @@ status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
+@@ -1087,12 +1112,12 @@ size_t Parcel::objectsCount() const
  
- bool Parcel::replaceCallingWorkSourceUid(uid_t uid)
+ status_t Parcel::errorCheck() const
  {
--    if (!mRequestHeaderPresent) {
-+    if (!mState->mRequestHeaderPresent) {
-         return false;
-     }
+-    return mError;
++    return mState->mError;
+ }
  
-     const size_t initialPosition = dataPosition();
--    setDataPosition(mWorkSourceRequestHeaderPosition);
-+    setDataPosition(mState->mWorkSourceRequestHeaderPosition);
-     status_t err = writeInt32(uid);
-     setDataPosition(initialPosition);
-     return err == NO_ERROR;
-@@ -722,12 +742,12 @@ bool Parcel::replaceCallingWorkSourceUid(uid_t uid)
- 
- uid_t Parcel::readCallingWorkSourceUid() const
+ void Parcel::setError(status_t err)
  {
--    if (!mRequestHeaderPresent) {
-+    if (!mState->mRequestHeaderPresent) {
-         return IPCThreadState::kUnsetWorkSource;
+-    mError = err;
++    mState->mError = err;
+ }
+ 
+ status_t Parcel::finishWrite(size_t len)
+@@ -1152,7 +1177,7 @@ status_t Parcel::write(const void* data, size_t len)
+         memcpy(d, data, len);
+         return NO_ERROR;
+     }
+-    return mError;
++    return mState->mError;
+ }
+ 
+ void* Parcel::writeInplace(size_t len)
+@@ -1476,7 +1501,7 @@ status_t Parcel::writeString8(const char* str, size_t len)
+             *reinterpret_cast<char*>(data+len) = 0;
+             return NO_ERROR;
+         }
+-        err = mError;
++        err = mState->mError;
+     }
+     return err;
+ }
+@@ -1500,7 +1525,7 @@ status_t Parcel::writeString16(const char16_t* str, size_t len)
+             *reinterpret_cast<char16_t*>(data+len) = 0;
+             return NO_ERROR;
+         }
+-        err = mError;
++        err = mState->mError;
+     }
+     return err;
+ }
+@@ -1552,7 +1577,7 @@ status_t Parcel::writeFileDescriptor(int fd, bool takeOwnership) {
+         } else {
+             fdVariant = borrowed_fd(fd);
+         }
+-        if (!mAllowFds) {
++        if (!mState->mAllowFds) {
+             return FDS_NOT_ALLOWED;
+         }
+         switch (rpcFields->mSession->getFileDescriptorTransportMode()) {
+@@ -1651,7 +1676,7 @@ status_t Parcel::writeBlob(size_t len, bool mutableCopy, WritableBlob* outBlob)
      }
  
-     const size_t initialPosition = dataPosition();
--    setDataPosition(mWorkSourceRequestHeaderPosition);
-+    setDataPosition(mState->mWorkSourceRequestHeaderPosition);
-     uid_t uid = readInt32();
-     setDataPosition(initialPosition);
-     return uid;
-@@ -2380,7 +2400,7 @@ void Parcel::freeDataNoInit()
+     status_t status;
+-    if (!mAllowFds || len <= BLOB_INPLACE_LIMIT) {
++    if (!mState->mAllowFds || len <= BLOB_INPLACE_LIMIT) {
+         ALOGV("writeBlob: write in place");
+         status = writeInt32(BLOB_INPLACE);
+         if (status) return status;
+@@ -1701,7 +1726,7 @@ status_t Parcel::writeBlob(size_t len, bool mutableCopy, WritableBlob* outBlob)
+ status_t Parcel::writeDupImmutableBlobFileDescriptor(int fd)
+ {
+     // Must match up with what's done in writeBlob.
+-    if (!mAllowFds) return FDS_NOT_ALLOWED;
++    if (!mState->mAllowFds) return FDS_NOT_ALLOWED;
+     status_t status = writeInt32(BLOB_ASHMEM_IMMUTABLE);
+     if (status) return status;
+     return writeDupFileDescriptor(fd);
+@@ -1771,7 +1796,7 @@ restart_write:
+ 
+         // remember if it's a file descriptor
+         if (val.hdr.type == BINDER_TYPE_FD) {
+-            if (!mAllowFds) {
++            if (!mState->mAllowFds) {
+                 // fail before modifying our object index
+                 return FDS_NOT_ALLOWED;
+             }
+@@ -1843,7 +1868,7 @@ status_t Parcel::validateReadData(size_t upperBound) const
+             do {
+                 if (mDataPos < kernelFields->mObjects[nextObject] + sizeof(flat_binder_object)) {
+                     // Requested info overlaps with an object
+-                    if (!mServiceFuzzing) {
++                    if (!mState->mServiceFuzzing) {
+                         ALOGE("Attempt to read from protected data in Parcel %p", this);
+                     }
+                     return PERMISSION_DENIED;
+@@ -2220,7 +2245,7 @@ String8 Parcel::readString8() const
+     const char* str = readString8Inplace(&len);
+     if (str) return String8(str, len);
+ 
+-    if (!mServiceFuzzing) {
++    if (!mState->mServiceFuzzing) {
+         ALOGE("Reading a NULL string not supported here.");
+     }
+ 
+@@ -2264,7 +2289,7 @@ String16 Parcel::readString16() const
+     const char16_t* str = readString16Inplace(&len);
+     if (str) return String16(str, len);
+ 
+-    if (!mServiceFuzzing) {
++    if (!mState->mServiceFuzzing) {
+         ALOGE("Reading a NULL string not supported here.");
+     }
+ 
+@@ -2307,7 +2332,7 @@ status_t Parcel::readStrongBinder(sp<IBinder>* val) const
+ {
+     status_t status = readNullableStrongBinder(val);
+     if (status == OK && !val->get()) {
+-        if (!mServiceFuzzing) {
++        if (!mState->mServiceFuzzing) {
+             ALOGW("Expecting binder but got null!");
+         }
+         status = UNEXPECTED_NULL;
+@@ -2376,7 +2401,7 @@ int Parcel::readFileDescriptor() const {
+     if (const auto* rpcFields = maybeRpcFields()) {
+         if (!std::binary_search(rpcFields->mObjectPositions.begin(),
+                                 rpcFields->mObjectPositions.end(), mDataPos)) {
+-            if (!mServiceFuzzing) {
++            if (!mState->mServiceFuzzing) {
+                 ALOGW("Attempt to read file descriptor from Parcel %p at offset %zu that is not in "
+                       "the object list",
+                       this, mDataPos);
+@@ -2642,7 +2667,7 @@ const flat_binder_object* Parcel::readObject(bool nullMetaData) const
+                 return obj;
+             }
+         }
+-        if (!mServiceFuzzing) {
++        if (!mState->mServiceFuzzing) {
+             ALOGW("Attempt to read object from Parcel %p at offset %zu that is not in the object "
+                   "list",
+                   this, DPOS);
+@@ -2710,7 +2735,7 @@ size_t Parcel::ipcObjectsCount() const
+ 
+ void Parcel::ipcSetDataReference(const uint8_t* data, size_t dataSize, const binder_size_t* objects,
+                                  size_t objectsCount, release_func relFunc) {
+-    // this code uses 'mOwner == nullptr' to understand whether it owns memory
++    // this code uses 'mState->mOwner == nullptr' to understand whether it owns memory
+     LOG_ALWAYS_FATAL_IF(relFunc == nullptr, "must provide cleanup function");
+ 
+     freeData();
+@@ -2722,7 +2747,7 @@ void Parcel::ipcSetDataReference(const uint8_t* data, size_t dataSize, const bin
+     mDataSize = mDataCapacity = dataSize;
+     kernelFields->mObjects = const_cast<binder_size_t*>(objects);
+     kernelFields->mObjectsSize = kernelFields->mObjectsCapacity = objectsCount;
+-    mOwner = relFunc;
++    mState->mOwner = relFunc;
+ 
+ #ifdef BINDER_WITH_KERNEL_IPC
+     binder_size_t minOffset = 0;
+@@ -2769,7 +2794,7 @@ status_t Parcel::rpcSetDataReference(
+         const sp<RpcSession>& session, const uint8_t* data, size_t dataSize,
+         const uint32_t* objectTable, size_t objectTableSize,
+         std::vector<std::variant<unique_fd, borrowed_fd>>&& ancillaryFds, release_func relFunc) {
+-    // this code uses 'mOwner == nullptr' to understand whether it owns memory
++    // this code uses 'mState->mOwner == nullptr' to understand whether it owns memory
+     LOG_ALWAYS_FATAL_IF(relFunc == nullptr, "must provide cleanup function");
+ 
+     LOG_ALWAYS_FATAL_IF(session == nullptr);
+@@ -2798,7 +2823,7 @@ status_t Parcel::rpcSetDataReference(
+ 
+     mData = const_cast<uint8_t*>(data);
+     mDataSize = mDataCapacity = dataSize;
+-    mOwner = relFunc;
++    mState->mOwner = relFunc;
+ 
+     rpcFields->mObjectPositions.reserve(objectTableSize);
+     for (size_t i = 0; i < objectTableSize; i++) {
+@@ -2894,13 +2919,13 @@ void Parcel::freeData()
+ 
+ void Parcel::freeDataNoInit()
+ {
+-    if (mOwner) {
++    if (mState->mOwner) {
+         LOG_ALLOC("Parcel %p: freeing other owner data", this);
+         //ALOGI("Freeing data ref of %p (pid=%d)", this, getpid());
+         auto* kernelFields = maybeKernelFields();
+         // Close FDs before freeing, otherwise they will leak for kernel binder.
+         closeFileDescriptors();
+-        mOwner(mData, mDataSize, kernelFields ? kernelFields->mObjects : nullptr,
++        mState->mOwner(mData, mDataSize, kernelFields ? kernelFields->mObjects : nullptr,
+                kernelFields ? kernelFields->mObjectsSize : 0);
+     } else {
+         LOG_ALLOC("Parcel %p: freeing allocated data", this);
+@@ -2909,7 +2934,7 @@ void Parcel::freeDataNoInit()
              LOG_ALLOC("Parcel %p: freeing with %zu capacity", this, mDataCapacity);
              gParcelGlobalAllocSize -= mDataCapacity;
              gParcelGlobalAllocCount--;
@@ -172,16 +370,84 @@ index ed0bca28f5..90d67db799 100644
                  zeroMemory(mData, mDataSize);
              }
              free(mData);
-@@ -2441,7 +2461,7 @@ status_t Parcel::restartWrite(size_t desired)
+@@ -2966,14 +2991,14 @@ status_t Parcel::restartWrite(size_t desired)
+         return BAD_VALUE;
+     }
+ 
+-    if (mOwner) {
++    if (mState->mOwner) {
+         freeData();
          return continueWrite(desired);
      }
  
 -    uint8_t* data = reallocZeroFree(mData, mDataCapacity, desired, mDeallocZero);
 +    uint8_t* data = reallocZeroFree(mData, mDataCapacity, desired, mState->mDeallocZero);
      if (!data && desired > mDataCapacity) {
-         mError = NO_MEMORY;
+-        mError = NO_MEMORY;
++        mState->mError = NO_MEMORY;
          return NO_MEMORY;
-@@ -2603,7 +2623,7 @@ status_t Parcel::continueWrite(size_t desired)
+     }
+ 
+@@ -3010,7 +3035,7 @@ status_t Parcel::restartWrite(size_t desired)
+         rpcFields->mObjectPositions.clear();
+         rpcFields->mFds.reset();
+     }
+-    mAllowFds = true;
++    mState->mAllowFds = true;
+ 
+     return NO_ERROR;
+ }
+@@ -3073,7 +3098,7 @@ status_t Parcel::continueWrite(size_t desired)
+         }
+     }
+ 
+-    if (mOwner) {
++    if (mState->mOwner) {
+         // If the size is going to zero, just release the owner's data.
+         if (desired == 0) {
+             freeData();
+@@ -3084,7 +3109,7 @@ status_t Parcel::continueWrite(size_t desired)
+         // posession.
+         uint8_t* data = (uint8_t*)malloc(desired);
+         if (!data) {
+-            mError = NO_MEMORY;
++            mState->mError = NO_MEMORY;
+             return NO_MEMORY;
+         }
+         binder_size_t* objects = nullptr;
+@@ -3094,7 +3119,7 @@ status_t Parcel::continueWrite(size_t desired)
+             if (!objects) {
+                 free(data);
+ 
+-                mError = NO_MEMORY;
++                mState->mError = NO_MEMORY;
+                 return NO_MEMORY;
+             }
+ 
+@@ -3118,8 +3143,8 @@ status_t Parcel::continueWrite(size_t desired)
+ #ifdef BINDER_WITH_KERNEL_IPC
+         if (objects && kernelFields && kernelFields->mObjects) {
+             memcpy(objects, kernelFields->mObjects, objectsSize * sizeof(binder_size_t));
+-            // All FDs are owned when `mOwner`, even when `cookie == 0`. When
+-            // we switch to `!mOwner`, we need to explicitly mark the FDs as
++            // All FDs are owned when `mState->mOwner`, even when `cookie == 0`. When
++            // we switch to `!mState->mOwner`, we need to explicitly mark the FDs as
+             // owned.
+             for (size_t i = 0; i < objectsSize; i++) {
+                 flat_binder_object* flat = reinterpret_cast<flat_binder_object*>(data + objects[i]);
+@@ -3133,9 +3158,9 @@ status_t Parcel::continueWrite(size_t desired)
+             truncateFileDescriptors(objectsSize);
+         }
+ #endif // BINDER_WITH_KERNEL_IPC
+-        mOwner(mData, mDataSize, kernelFields ? kernelFields->mObjects : nullptr,
++        mState->mOwner(mData, mDataSize, kernelFields ? kernelFields->mObjects : nullptr,
+                kernelFields ? kernelFields->mObjectsSize : 0);
+-        mOwner = nullptr;
++        mState->mOwner = nullptr;
+ 
+         LOG_ALLOC("Parcel %p: taking ownership of %zu capacity", this, desired);
+         gParcelGlobalAllocSize += desired;
+@@ -3195,7 +3220,7 @@ status_t Parcel::continueWrite(size_t desired)
  
          // We own the data, so we can just do a realloc().
          if (desired > mDataCapacity) {
@@ -190,30 +456,51 @@ index ed0bca28f5..90d67db799 100644
              if (data) {
                  LOG_ALLOC("Parcel %p: continue from %zu to %zu capacity", this, mDataCapacity,
                          desired);
-@@ -2663,7 +2683,7 @@ void Parcel::initState()
-     mDataPos = 0;
+@@ -3204,7 +3229,7 @@ status_t Parcel::continueWrite(size_t desired)
+                 mData = data;
+                 mDataCapacity = desired;
+             } else {
+-                mError = NO_MEMORY;
++                mState->mError = NO_MEMORY;
+                 return NO_MEMORY;
+             }
+         } else {
+@@ -3222,7 +3247,7 @@ status_t Parcel::continueWrite(size_t desired)
+         // This is the first data.  Easy!
+         uint8_t* data = (uint8_t*)malloc(desired);
+         if (!data) {
+-            mError = NO_MEMORY;
++            mState->mError = NO_MEMORY;
+             return NO_MEMORY;
+         }
+ 
+@@ -3289,7 +3314,7 @@ status_t Parcel::truncateRpcObjects(size_t newObjectsSize) {
+ void Parcel::initState()
+ {
+     LOG_ALLOC("Parcel %p: initState", this);
+-    mError = NO_ERROR;
++    mState->mError = NO_ERROR;
+     mData = nullptr;
+     mDataSize = 0;
+     mDataCapacity = 0;
+@@ -3297,11 +3322,11 @@ void Parcel::initState()
      ALOGV("initState Setting data size of %p to %zu", this, mDataSize);
      ALOGV("initState Setting data pos of %p to %zu", this, mDataPos);
--    mSession = nullptr;
-+    mState->mSession = nullptr;
-     mObjects = nullptr;
-     mObjectsSize = 0;
-     mObjectsCapacity = 0;
-@@ -2672,10 +2692,10 @@ void Parcel::initState()
-     mHasFds = false;
-     mFdsKnown = true;
-     mAllowFds = true;
+     mVariantFields.emplace<KernelFields>();
+-    mAllowFds = true;
 -    mDeallocZero = false;
+-    mOwner = nullptr;
+-    mEnforceNoDataAvail = true;
+-    mServiceFuzzing = false;
++    mState->mAllowFds = true;
 +    mState->mDeallocZero = false;
-     mOwner = nullptr;
--    mWorkSourceRequestHeaderPosition = 0;
--    mRequestHeaderPresent = false;
-+    mState->mWorkSourceRequestHeaderPosition = 0;
-+    mState->mRequestHeaderPresent = false;
++    mState->mOwner = nullptr;
++    mState->mEnforceNoDataAvail = true;
++    mState->mServiceFuzzing = false;
+ }
  
-     // racing multiple init leads only to multiple identical write
-     if (gMaxFds == 0) {
-@@ -2755,4 +2775,19 @@ void Parcel::Blob::clear() {
+ void Parcel::scanForFds() const {
+@@ -3382,4 +3407,19 @@ void Parcel::Blob::clear() {
      mMutable = false;
  }
  
@@ -234,10 +521,10 @@ index ed0bca28f5..90d67db799 100644
 +
  } // namespace android
 diff --git a/libs/binder/include/binder/IInterface.h b/libs/binder/include/binder/IInterface.h
-index 706783093c..03a5cedf05 100644
+index ac845bc003..1e3c376092 100644
 --- a/libs/binder/include/binder/IInterface.h
 +++ b/libs/binder/include/binder/IInterface.h
-@@ -297,6 +297,15 @@ constexpr const char* const kManualInterfaces[] = {
+@@ -296,6 +296,15 @@ constexpr const char* const kManualInterfaces[] = {
  
  constexpr const char* const kDownstreamManualInterfaces[] = {
    // Add downstream interfaces here.
@@ -254,28 +541,33 @@ index 706783093c..03a5cedf05 100644
  };
  
 diff --git a/libs/binder/include/binder/Parcel.h b/libs/binder/include/binder/Parcel.h
-index 1b3b6f77d4..0648d78afc 100644
+index 5a1c3935b4..39dbb916df 100644
 --- a/libs/binder/include/binder/Parcel.h
 +++ b/libs/binder/include/binder/Parcel.h
-@@ -1257,22 +1257,23 @@ private:
-     mutable size_t      mNextObjectHint;
-     mutable bool        mObjectsSorted;
+@@ -1283,7 +1283,6 @@ private:
+     //-----------------------------------------------------------------------------
+     private:
  
--    mutable bool        mRequestHeaderPresent;
--
--    mutable size_t      mWorkSourceRequestHeaderPosition;
--
-     mutable bool        mFdsKnown;
-     mutable bool        mHasFds;
-     bool                mAllowFds;
+-    status_t            mError;
+     uint8_t*            mData;
+     size_t              mDataSize;
+     size_t              mDataCapacity;
+@@ -1339,19 +1338,22 @@ private:
+     RpcFields* maybeRpcFields() { return std::get_if<RpcFields>(&mVariantFields); }
+     const RpcFields* maybeRpcFields() const { return std::get_if<RpcFields>(&mVariantFields); }
  
+-    bool                mAllowFds;
+-
 -    // if this parcelable is involved in a secure transaction, force the
 -    // data to be overridden with zero when deallocated
 -    mutable bool        mDeallocZero;
 -
-     release_func        mOwner;
- 
--    sp<RpcSession> mSession;
+-    // Set this to false to skip dataAvail checks.
+-    bool mEnforceNoDataAvail;
+-    bool mServiceFuzzing;
+-
+-    release_func        mOwner;
+-
 -    size_t mReserved;
 +    // mocha: stock 32-bit NVIDIA/Tegra clients (libnvcpl, libnvremoteprotocol,
 +    // libnvaudioservice, libnvcapaudioservice, ...) reserve exactly 48 bytes when
@@ -285,17 +577,22 @@ index 1b3b6f77d4..0648d78afc 100644
 +    // are libEGL_tegra_impl.so and hwcomposer.tegra.so - that is the source of
 +    // the SIGSEGV null dereferences at libEGL_tegra_impl+0x11d06 / +0x11dc2.
 +    // Newer bookkeeping therefore lives in heap state so that sizeof(Parcel)
-+    // stays 48 bytes on ARM32. See patches/frameworks/native/0004-*.patch.
++    // stays 48 bytes on ARM32. Re-port A14: A14 reestructuro Parcel (KernelFields
++    // y RpcFields viven dentro del std::variant mVariantFields, que se queda
++    // inline); lo que se va al heap son los 16 bytes de bookkeeping frio:
++    // mError, mOwner, mReserved, mAllowFds, mDeallocZero, mEnforceNoDataAvail y
++    // mServiceFuzzing. Layout inline (ARM32): 4x4 (data) + 28 (variant) + 4 (mState)
++    // = 48. Definicion en Parcel.cpp.
 +    struct ParcelState;
 +    ParcelState*        mState;
  
      class Blob {
      public:
 diff --git a/libs/gui/Surface.cpp b/libs/gui/Surface.cpp
-index 4c8079265a..22e5f7e314 100644
+index 086544e48a..5de5597175 100644
 --- a/libs/gui/Surface.cpp
 +++ b/libs/gui/Surface.cpp
-@@ -2011,13 +2011,13 @@ int Surface::attachBuffer(ANativeWindowBuffer* buffer)
+@@ -1974,13 +1974,13 @@ int Surface::attachBuffer(ANativeWindowBuffer* buffer)
      }
  
      sp<GraphicBuffer> graphicBuffer(static_cast<GraphicBuffer*>(buffer));
@@ -313,7 +610,7 @@ index 4c8079265a..22e5f7e314 100644
      }
      if (mReportRemovedBuffers && (mSlots[attachedSlot].buffer != nullptr)) {
 diff --git a/libs/ui/GraphicBuffer.cpp b/libs/ui/GraphicBuffer.cpp
-index 3732fee7f2..5c2c4d47e2 100644
+index ffb6cdb6ef..671c658d32 100644
 --- a/libs/ui/GraphicBuffer.cpp
 +++ b/libs/ui/GraphicBuffer.cpp
 @@ -33,6 +33,14 @@ namespace android {
@@ -331,7 +628,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  static uint64_t getUniqueId() {
      static volatile int32_t nextId = 0;
      uint64_t id = static_cast<uint64_t>(getpid()) << 32;
-@@ -62,8 +70,9 @@ AHardwareBuffer const* GraphicBuffer::toAHardwareBuffer() const {
+@@ -94,8 +102,9 @@ AHardwareBuffer const* GraphicBuffer::toAHardwareBuffer() const {
  
  GraphicBuffer::GraphicBuffer()
      : BASE(), mOwner(ownData), mBufferMapper(GraphicBufferMapper::get()),
@@ -342,7 +639,7 @@ index 3732fee7f2..5c2c4d47e2 100644
      width  =
      height =
      stride =
-@@ -84,7 +93,7 @@ GraphicBuffer::GraphicBuffer(uint32_t inWidth, uint32_t inHeight,
+@@ -116,7 +125,7 @@ GraphicBuffer::GraphicBuffer(uint32_t inWidth, uint32_t inHeight,
  GraphicBuffer::GraphicBuffer(uint32_t inWidth, uint32_t inHeight, PixelFormat inFormat,
                               uint32_t inLayerCount, uint64_t inUsage, std::string requestorName)
        : GraphicBuffer() {
@@ -351,13 +648,34 @@ index 3732fee7f2..5c2c4d47e2 100644
                                std::move(requestorName));
  }
  
-@@ -102,19 +111,60 @@ GraphicBuffer::GraphicBuffer(const native_handle_t* inHandle, HandleWrapMethod m
+@@ -134,20 +143,21 @@ GraphicBuffer::GraphicBuffer(const native_handle_t* inHandle, HandleWrapMethod m
                               uint32_t inWidth, uint32_t inHeight, PixelFormat inFormat,
                               uint32_t inLayerCount, uint64_t inUsage, uint32_t inStride)
        : GraphicBuffer() {
 -    mInitCheck = initWithHandle(inHandle, method, inWidth, inHeight, inFormat, inLayerCount,
-+    mBufferState->initCheck = initWithHandle(inHandle, method, inWidth, inHeight, inFormat, inLayerCount,
-                                 inUsage, inStride);
+-                                inUsage, inStride);
++    mBufferState->initCheck = initWithHandle(inHandle, method, inWidth, inHeight, inFormat,
++                                             inLayerCount, inUsage, inStride);
+ }
+ 
+ GraphicBuffer::GraphicBuffer(const GraphicBufferAllocator::AllocationRequest& request)
+       : GraphicBuffer() {
+     GraphicBufferAllocator& allocator = GraphicBufferAllocator::get();
+     auto result = allocator.allocate(request);
+-    mInitCheck = result.status;
++    mBufferState->initCheck = result.status;
+     if (result.status == NO_ERROR) {
+         handle = result.handle;
+         stride = result.stride;
+ 
+-        mBufferMapper.getTransportSize(handle, &mTransportNumFds, &mTransportNumInts);
++        mBufferMapper.getTransportSize(handle, &mBufferState->transportNumFds,
++                                       &mBufferState->transportNumInts);
+ 
+         width = static_cast<int>(request.width);
+         height = static_cast<int>(request.height);
+@@ -158,15 +168,56 @@ GraphicBuffer::GraphicBuffer(const GraphicBufferAllocator::AllocationRequest& re
+     }
  }
  
 +// ---------------------------------------------------------------------------
@@ -415,7 +733,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  }
  
  void GraphicBuffer::free_handle()
-@@ -129,7 +179,7 @@ void GraphicBuffer::free_handle()
+@@ -181,7 +232,7 @@ void GraphicBuffer::free_handle()
  }
  
  status_t GraphicBuffer::initCheck() const {
@@ -424,7 +742,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  }
  
  void GraphicBuffer::dumpAllocationsToSystemLog()
-@@ -184,10 +234,11 @@ status_t GraphicBuffer::initWithSize(uint32_t inWidth, uint32_t inHeight,
+@@ -240,10 +291,11 @@ status_t GraphicBuffer::initWithSize(uint32_t inWidth, uint32_t inHeight,
      GraphicBufferAllocator& allocator = GraphicBufferAllocator::get();
      uint32_t outStride = 0;
      status_t err = allocator.allocate(inWidth, inHeight, inFormat, inLayerCount,
@@ -438,7 +756,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  
          width = static_cast<int>(inWidth);
          height = static_cast<int>(inHeight);
-@@ -230,7 +281,8 @@ status_t GraphicBuffer::initWithHandle(const native_handle_t* inHandle, HandleWr
+@@ -286,7 +338,8 @@ status_t GraphicBuffer::initWithHandle(const native_handle_t* inHandle, HandleWr
          }
  
          inHandle = importedHandle;
@@ -448,7 +766,7 @@ index 3732fee7f2..5c2c4d47e2 100644
      }
  
      ANativeWindowBuffer::handle = inHandle;
-@@ -354,11 +406,11 @@ status_t GraphicBuffer::isSupported(uint32_t inWidth, uint32_t inHeight, PixelFo
+@@ -448,11 +501,11 @@ status_t GraphicBuffer::isSupported(uint32_t inWidth, uint32_t inHeight, PixelFo
  }
  
  size_t GraphicBuffer::getFlattenedSize() const {
@@ -462,7 +780,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  }
  
  status_t GraphicBuffer::flatten(void*& buffer, size_t& size, int*& fds, size_t& count) const {
-@@ -376,26 +428,26 @@ status_t GraphicBuffer::flatten(void*& buffer, size_t& size, int*& fds, size_t&
+@@ -470,26 +523,26 @@ status_t GraphicBuffer::flatten(void*& buffer, size_t& size, int*& fds, size_t&
      buf[4] = format;
      buf[5] = static_cast<int32_t>(layerCount);
      buf[6] = int(usage); // low 32-bits
@@ -498,7 +816,7 @@ index 3732fee7f2..5c2c4d47e2 100644
      }
      return NO_ERROR;
  }
-@@ -487,10 +539,10 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
+@@ -581,10 +634,10 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
          handle = nullptr;
      }
  
@@ -512,7 +830,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  
      mOwner = ownHandle;
  
-@@ -510,7 +562,8 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
+@@ -604,7 +657,8 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
          native_handle_close(handle);
          native_handle_delete(const_cast<native_handle_t*>(handle));
          handle = importedHandle;
@@ -522,7 +840,7 @@ index 3732fee7f2..5c2c4d47e2 100644
      }
  
      buffer = static_cast<void const*>(static_cast<uint8_t const*>(buffer) + sizeNeeded);
-@@ -521,7 +574,7 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
+@@ -615,7 +669,7 @@ status_t GraphicBuffer::unflatten(void const*& buffer, size_t& size, int const*&
  }
  
  void GraphicBuffer::addDeathCallback(GraphicBufferDeathCallback deathCallback, void* context) {
@@ -532,7 +850,7 @@ index 3732fee7f2..5c2c4d47e2 100644
  
  // ---------------------------------------------------------------------------
 diff --git a/libs/ui/GraphicBufferAllocator.cpp b/libs/ui/GraphicBufferAllocator.cpp
-index 3f958ba68f..5779201b50 100644
+index 98082fb81e..12a66a099c 100644
 --- a/libs/ui/GraphicBufferAllocator.cpp
 +++ b/libs/ui/GraphicBufferAllocator.cpp
 @@ -25,6 +25,7 @@
@@ -543,68 +861,83 @@ index 3f958ba68f..5779201b50 100644
  #include <android-base/stringprintf.h>
  #include <log/log.h>
  #include <utils/Singleton.h>
-@@ -47,16 +48,48 @@ Mutex GraphicBufferAllocator::sLock;
- KeyedVector<buffer_handle_t,
-     GraphicBufferAllocator::alloc_rec_t> GraphicBufferAllocator::sAllocList;
+diff --git a/libs/ui/GraphicBufferMapper.cpp b/libs/ui/GraphicBufferMapper.cpp
+index b6ab2f5a47..d66ebd7d79 100644
+--- a/libs/ui/GraphicBufferMapper.cpp
++++ b/libs/ui/GraphicBufferMapper.cpp
+@@ -32,6 +32,8 @@
+ #include <utils/Log.h>
+ #include <utils/Trace.h>
  
-+// Version maxima del allocator que este dispositivo expone (por defecto: comportamiento AOSP).
-+//
-+// mocha solo instala android.hardware.graphics.allocator@2.0-service y su manifest.xml
-+// declara 2.0 (device/xiaomi/mocha/manifest.xml:67). La cascada 4 -> 3 -> 2 de este
-+// constructor llama IAllocator::getService() para 4.x y 3.x (Gralloc4.cpp:1067),
-+// hwservicemanager no las encuentra e intenta arrancarlas como HAL lazy, esperando
-+// ~1 s cada una. En el log capturado se ve literalmente:
-+//   07:06:23.672 hwservicemanager: getTransport: Cannot find entry
-+//       android.hardware.graphics.allocator@4.0::IAllocator/default ...
-+//   07:06:24.675 hwservicemanager: ... trying to start it as a lazy HAL   (1,003 s)
-+//   07:06:24.678 W Gralloc4: allocator 4.x is not supported
-+//   07:06:24.678 ... Cannot find entry ...allocator@3.0::IAllocator/default
-+//   07:06:25.680 ... trying to start it as a lazy HAL                     (1,002 s)
-+// Es ~2 s perdidos por cada proceso que construye GraphicBufferAllocator (init de
-+// GPU/HWUI/SurfaceFlinger/clientes graficos). Con ro.vendor.graphics.allocator.max_version=2
-+// la cascada se recorta al version realmente instalado.
-+// OJO: debe coincidir con las versiones instaladas de mapper-*-impl, porque este
-+// constructor castea el mapper cargado al mapper de la version del allocator;
-+// mocha instala unicamente android.hardware.graphics.mapper@2.0-impl (mocha.mk:155),
-+// y de hecho hoy el allocator ya termina en 2.0 (el log muestra 4.x y 3.x fallando).
-+static int maxAllocatorVersion() {
++#include <android-base/properties.h>
++
+ #include <ui/Gralloc.h>
+ #include <ui/Gralloc2.h>
+ #include <ui/Gralloc3.h>
+@@ -57,21 +59,46 @@ void GraphicBufferMapper::preloadHal() {
+     Gralloc5Mapper::preload();
+ }
+ 
++// mocha (A13->A14): techo de la cascada de versiones. En A13 esta correccion
++// vivia en el constructor de GraphicBufferAllocator (cascada 4->3->2 con
++// IAllocator::getService()); en A14 el allocator decide con el switch del mapper
++// y la cascada de servicios se mudó aqui (Gralloc5->4->3->2): cada getService()
++// de un HAL no instalado hace que hwservicemanager intente arrancarlo como HAL
++// lazy (~1 s cada uno) -> ~3 s perdidos por cada proceso grafico que construye
++// el singleton. mocha solo instala android.hardware.graphics.mapper@2.0-impl, asi
++// que ro.vendor.graphics.allocator.max_version=2 (device/xiaomi/mocha/mocha.mk)
++// recorta la cascada. Default 5 = comportamiento stock si falta la propiedad.
++// OJO: debe coincidir con la version del mapper instalado; el allocator de A14
++// castea el mapper cargado a la version del allocator sin mas consultas.
++static int maxMapperVersion() {
 +    static const int maxVersion =
-+            android::base::GetIntProperty("ro.vendor.graphics.allocator.max_version", 4);
++            android::base::GetIntProperty("ro.vendor.graphics.allocator.max_version", 5);
 +    return maxVersion;
 +}
 +
- GraphicBufferAllocator::GraphicBufferAllocator() : mMapper(GraphicBufferMapper::getInstance()) {
--    mAllocator = std::make_unique<const Gralloc4Allocator>(
--            reinterpret_cast<const Gralloc4Mapper&>(mMapper.getGrallocMapper()));
--    if (mAllocator->isLoaded()) {
+ GraphicBufferMapper::GraphicBufferMapper() {
+-    mMapper = std::make_unique<const Gralloc5Mapper>();
+-    if (mMapper->isLoaded()) {
+-        mMapperVersion = Version::GRALLOC_5;
 -        return;
-+    const int maxVersion = maxAllocatorVersion();
++    const int maxVersion = maxMapperVersion();
 +
-+    if (maxVersion >= 4) {
-+        mAllocator = std::make_unique<const Gralloc4Allocator>(
-+                reinterpret_cast<const Gralloc4Mapper&>(mMapper.getGrallocMapper()));
-+        if (mAllocator->isLoaded()) {
++    if (maxVersion >= 5) {
++        mMapper = std::make_unique<const Gralloc5Mapper>();
++        if (mMapper->isLoaded()) {
++            mMapperVersion = Version::GRALLOC_5;
 +            return;
 +        }
      }
--    mAllocator = std::make_unique<const Gralloc3Allocator>(
--            reinterpret_cast<const Gralloc3Mapper&>(mMapper.getGrallocMapper()));
--    if (mAllocator->isLoaded()) {
+-    mMapper = std::make_unique<const Gralloc4Mapper>();
+-    if (mMapper->isLoaded()) {
+-        mMapperVersion = Version::GRALLOC_4;
+-        return;
++    if (maxVersion >= 4) {
++        mMapper = std::make_unique<const Gralloc4Mapper>();
++        if (mMapper->isLoaded()) {
++            mMapperVersion = Version::GRALLOC_4;
++            return;
++        }
+     }
+-    mMapper = std::make_unique<const Gralloc3Mapper>();
+-    if (mMapper->isLoaded()) {
+-        mMapperVersion = Version::GRALLOC_3;
 -        return;
 +    if (maxVersion >= 3) {
-+        mAllocator = std::make_unique<const Gralloc3Allocator>(
-+                reinterpret_cast<const Gralloc3Mapper&>(mMapper.getGrallocMapper()));
-+        if (mAllocator->isLoaded()) {
++        mMapper = std::make_unique<const Gralloc3Mapper>();
++        if (mMapper->isLoaded()) {
++            mMapperVersion = Version::GRALLOC_3;
 +            return;
 +        }
      }
-     mAllocator = std::make_unique<const Gralloc2Allocator>(
-             reinterpret_cast<const Gralloc2Mapper&>(mMapper.getGrallocMapper()));
+     mMapper = std::make_unique<const Gralloc2Mapper>();
+     if (mMapper->isLoaded()) {
 diff --git a/libs/ui/include/ui/GraphicBuffer.h b/libs/ui/include/ui/GraphicBuffer.h
-index 57be686592..38d8a3cfae 100644
+index 652d8ba709..b8cdb855b2 100644
 --- a/libs/ui/include/ui/GraphicBuffer.h
 +++ b/libs/ui/include/ui/GraphicBuffer.h
-@@ -140,8 +140,26 @@ public:
+@@ -152,8 +152,26 @@ public:
      GraphicBuffer(uint32_t inWidth, uint32_t inHeight, PixelFormat inFormat,
              uint32_t inLayerCount, uint32_t inUsage, uint32_t inStride,
              native_handle_t* inHandle, bool keepOwnership);
@@ -632,7 +965,7 @@ index 57be686592..38d8a3cfae 100644
  
      // return status
      status_t initCheck() const;
-@@ -153,11 +171,11 @@ public:
+@@ -165,11 +183,11 @@ public:
      PixelFormat getPixelFormat() const  { return format; }
      uint32_t getLayerCount() const      { return static_cast<uint32_t>(layerCount); }
      Rect getBounds() const              { return Rect(width, height); }
@@ -646,8 +979,8 @@ index 57be686592..38d8a3cfae 100644
 +        mBufferState->generationNumber = generation;
      }
  
-     // This function is privileged.  It requires access to the allocator
-@@ -230,6 +248,9 @@ private:
+     status_t getDataspace(ui::Dataspace* outDataspace) const;
+@@ -244,6 +262,9 @@ private:
      inline GraphicBufferMapper& getBufferMapper() {
          return mBufferMapper;
      }
@@ -657,7 +990,7 @@ index 57be686592..38d8a3cfae 100644
      uint8_t mOwner;
  
  private:
-@@ -252,35 +273,43 @@ private:
+@@ -266,35 +287,43 @@ private:
      void free_handle();
  
      GraphicBufferMapper& mBufferMapper;
@@ -680,9 +1013,9 @@ index 57be686592..38d8a3cfae 100644
 -    // Send a callback when a GraphicBuffer dies.
 +    // Stock 32-bit Tegra blobs allocate exactly 120 bytes for a GraphicBuffer
 +    // (hwcomposer.tegra.so reserves 120 bytes at +0x100da, then calls the
-+    // imported constructor). Android 12's stock layout is 160 bytes on arm32,
-+    // so those inline allocations are overflowed by 40 bytes of private state,
-+    // corrupting the caller's objects and its callee-saved registers.
++    // imported constructor). The stock arm32 layout (Android 12-14) is larger
++    // than that, so those inline allocations overflow by however many bytes of
++    // private state, corrupting the caller's objects and its callee-saved registers.
 +    //
 +    // arm32 layout produced here:
 +    //   0..95   ANativeWindowBuffer (unchanged)
@@ -692,7 +1025,7 @@ index 57be686592..38d8a3cfae 100644
 +    //   112     mBufferState      (new, out-of-line bookkeeping)
 +    //   116..119 padding -> sizeof == 120, exactly what the blobs allocate
      //
--    // This is used for BufferStateLayer caching. GraphicBuffers are refcounted per process. When
+-    // This is used for layer caching. GraphicBuffers are refcounted per process. When
 -    // A GraphicBuffer doesn't have any more sp<> in a process, it is destroyed. This causes
 -    // problems when trying to implicitcly cache across process boundaries. Ideally, both sides
 -    // of the cache would hold onto wp<> references. When an app dropped its sp<>, the GraphicBuffer
@@ -718,7 +1051,7 @@ index 57be686592..38d8a3cfae 100644
 +        // Keeps the wrapped buffer alive for the stock
 +        // GraphicBuffer(ANativeWindowBuffer*, bool) constructor.
 +        sp<ANativeWindowBuffer> wrappedBuffer;
-+        // Death callbacks (BufferStateLayer caching), same semantics as
++        // Death callbacks (layer caching), same semantics as
 +        // upstream, only stored out of line.
 +        std::vector<std::pair<GraphicBufferDeathCallback, void* /*mDeathCallbackContext*/>>
 +                deathCallbacks;
@@ -729,7 +1062,7 @@ index 57be686592..38d8a3cfae 100644
  
  }; // namespace android
 diff --git a/services/gpuservice/gpuwork/GpuWork.cpp b/services/gpuservice/gpuwork/GpuWork.cpp
-index 974ae38b13..71f3480020 100644
+index fd703239e9..ecf384b44f 100644
 --- a/services/gpuservice/gpuwork/GpuWork.cpp
 +++ b/services/gpuservice/gpuwork/GpuWork.cpp
 @@ -118,6 +118,14 @@ GpuWork::~GpuWork() {
@@ -748,10 +1081,10 @@ index 974ae38b13..71f3480020 100644
      bpf::waitForProgsLoaded();
  
 diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
-index 96b85d1d6f..21ddf89c5b 100644
+index e772214616..584025b740 100644
 --- a/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/services/surfaceflinger/SurfaceFlinger.cpp
-@@ -357,6 +357,11 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+@@ -457,6 +457,11 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
      maxGraphicsWidth = std::max(max_graphics_width(0), 0);
      maxGraphicsHeight = std::max(max_graphics_height(0), 0);
  
@@ -760,11 +1093,11 @@ index 96b85d1d6f..21ddf89c5b 100644
 +    // client (GPU) composition from boot via property.
 +    mDebugDisableHWC = property_get_bool("persist.sf.force_gpu_composition", false);
 +
-     hasWideColorDisplay = has_wide_color_display(false);
+     mSupportsWideColor = has_wide_color_display(false);
      mDefaultCompositionDataspace =
              static_cast<ui::Dataspace>(default_composition_dataspace(Dataspace::V0_SRGB));
 diff --git a/services/surfaceflinger/main_surfaceflinger.cpp b/services/surfaceflinger/main_surfaceflinger.cpp
-index ec180548e1..05152696e3 100644
+index 6c8972f1fb..26658eb626 100644
 --- a/services/surfaceflinger/main_surfaceflinger.cpp
 +++ b/services/surfaceflinger/main_surfaceflinger.cpp
 @@ -20,8 +20,13 @@
@@ -781,7 +1114,7 @@ index ec180548e1..05152696e3 100644
  #include <android/frameworks/displayservice/1.0/IDisplayService.h>
  #include <android/hardware/configstore/1.0/ISurfaceFlingerConfigs.h>
  #include <android/hardware/graphics/allocator/2.0/IAllocator.h>
-@@ -38,6 +43,31 @@
+@@ -39,6 +44,31 @@
  #include "SurfaceFlingerFactory.h"
  #include "SurfaceFlingerProperties.h"
  
@@ -813,7 +1146,7 @@ index ec180548e1..05152696e3 100644
  using namespace android;
  
  static status_t startGraphicsAllocatorService() {
-@@ -77,6 +107,8 @@ static void startDisplayService() {
+@@ -78,6 +108,8 @@ static void startDisplayService() {
  }
  
  int main(int, char**) {

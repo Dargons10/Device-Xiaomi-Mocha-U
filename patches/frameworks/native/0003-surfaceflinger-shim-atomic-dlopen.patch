@@ -1,0 +1,102 @@
+From 4a7b2c9d5e1f8a3b6c0d4e7f2a5b8c1d4e7f0a3b Mon Sep 17 00:00:00 2001
+From: Dargons10 <jdamr2p@gmail.com>
+Date: Wed, 16 Dec 2026 08:05:00 +0100
+Subject: [PATCH] surfaceflinger: shim atomic con ruta vendor-style (/vendor/lib) + link
+ libvndksupport
+
+La cerradura EGL de mocha (entradas 58/59: libEGL_tegra_impl + 15 blobs NVIDIA en /system/lib)
+carga libnvgr.so y compañía, que referencian android_atomic_* (blobs NVIDIA 2015, símbolos
+eliminados de bionic; el dlopen del loader es RTLD_NOW). Sin shim, SF vuelve a "Could not load
+libEGL_tegra_impl" (medido boot #12/#13: 53 aborts, eglInitialize 3008).
+
+Secuencia medida: K-108 (dlopen normal) INVISIBLE en boot #16 (ns principal != ns del blob que
+carga hardware.c). K-109 (android_load_sphal_library) MEDIDO INSUFICIENTE en boot #17:
+get_vendor_namespace() (linker.cpp) solo encuentra el ns exportado "default" en estos procesos
+("Could not load ... from default namespace"), y ese ns solo acepta rutas /vendor/... (el
+propio blob /vendor/lib/hw/ carga allí). Con el shim en /system/vendor/lib/... el
+android_dlopen_ext fallaba y el fallback dlopen lo dejaba en el ns principal: "cannot locate
+symbol android_atomic_acquire_load" pese a "preload OK" (hwcomposer.tegra.so; medido en
+composer/allocator/SF entre 07:09:52 y 07:17:55 de boot #17).
+
+Fix K-111 (este parche): cargar el shim en este orden -- (1) android_load_sphal_library con
+ruta vendor-style /vendor/lib/libshim_atomic.so (symlink rootdir vendor -> /system/vendor),
+(2) sphal con /system/vendor/lib/..., (3) fallbacks dlopen de ambas rutas; registrar qué rama
+tuvo éxito. Se añade libvndksupport al bloque defaults "libsurfaceflinger_binary" del
+Android.bp.
+
+Contenido del registro: diff incremental de main_surfaceflinger.cpp (estado del parche 0001 ->
+actual, captura K-108+K-109+K-111) + git diff completo de Android.bp (fichero limpio antes).
+Worktree, regla 1: sin commits.
+
+---
+--- a/services/surfaceflinger/main_surfaceflinger.cpp
++++ b/services/surfaceflinger/main_surfaceflinger.cpp
+@@ -24,6 +24,9 @@
+ 
+ #include <sched.h>
+ 
++#include <dlfcn.h>
++#include <vndksupport/linker.h>
++
+ #include <cutils/properties.h>
+ #include <unistd.h>
+ 
+@@ -110,6 +113,46 @@
+ int main(int, char**) {
+     mochaRedirectStderrIfRequested();
+ 
++    // MOCHA-A14 (entrada 62): la cerradura EGL (impl + 15 NVIDIA en /system/lib,
++    // namespace default de esta legacy) carga libnvgr/libnvcms/... que referencia
++    // android_atomic_* (blob NVIDIA 2015, eliminados de bionic) bajo RTLD_NOW.
++    // Shim con RTLD_GLOBAL antes de cualquier carga EGL (patrón probado:
++    // CameraWrapper loadGlobalShims; setenv LD_PRELOAD por rc fue INEFICAZ en el
++    // boot #15). Ruta real no-Treble (/vendor es symlink de /system/vendor).
++    {
++        // K-109 (entrada 63): android_load_sphal_library garantiza el mismo namespace
++        // que usa Loader.cpp para la cadena EGL (en procesos sistema linker.cpp cae a
++        // dlopen = equivalente; en vendor usa el ns del blob -- patrón CameraWrapper).
++        // El dlopen normal del K-108 podía dejar el shim en un ns distinto del del
++        // blob (medido boot #16 en composer/allocator: preload OK pero símbolos
++        // invisibles).
++        // mocha K-111 (A14, entrada 66): la ruta del shim debe ser del estilo
++        // vendor (/vendor/lib/...): el unico namespace exportado que encuentran
++        // sphal/vendor en estos procesos es "default" (medido boot #17: "Could
++        // not load ... from default namespace"), y ese namespace solo acepta
++        // rutas /vendor/... (el propio blob /vendor/lib/hw/ carga ahi). Con
++        // /system/vendor/... el android_dlopen_ext fallaba y el fallback dlopen
++        // dejaba el shim en el namespace principal, invisible para el blob
++        // ("cannot locate symbol android_atomic_acquire_load" con shim "OK").
++        // Se registra que rama tuvo exito (diagnostico boot #18).
++        void *h = android_load_sphal_library("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++        const char *via = h ? "sphal:/vendor/lib" : nullptr;
++        if (!h) {
++            h = android_load_sphal_library("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "sphal:/system/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/vendor/lib";
++        }
++        if (!h) {
++            h = dlopen("/system/vendor/lib/libshim_atomic.so", RTLD_NOW | RTLD_GLOBAL);
++            if (h) via = "dlopen:/system/vendor/lib";
++        }
++        ALOGI("mocha: libshim_atomic preload %s (%s)", h ? "OK (grupo GLOBAL)" : "FALLIDO",
++              via ? via : dlerror());
++    }
++
+     signal(SIGPIPE, SIG_IGN);
+ 
+     hardware::configureRpcThreadpool(1 /* maxThreads */,
+diff --git a/services/surfaceflinger/Android.bp b/services/surfaceflinger/Android.bp
+index d14ad417d5..f2d7236cce 100644
+--- a/services/surfaceflinger/Android.bp
++++ b/services/surfaceflinger/Android.bp
+@@ -248,6 +248,7 @@ cc_defaults {
+         "libprocessgroup",
+         "libsync",
+         "libutils",
++        "libvndksupport",
+     ],
+     static_libs: [
+         "android.frameworks.displayservice@1.0",
