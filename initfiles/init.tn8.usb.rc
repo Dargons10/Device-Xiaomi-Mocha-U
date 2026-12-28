@@ -39,13 +39,27 @@ on property:sys.usb.config=rndis
     write /sys/class/android_usb/android0/idProduct CF08
     write /sys/class/android_usb/android0/functions ${sys.usb.config}
     write /sys/class/android_usb/android0/enable 1
+    # MOCHA-A14 (K-111, entrada 66): adbd TCP debe arrancar aunque "adb" no este
+    # en functions (el alias ffs desbalancea disable_depth y el gadget no conecta)
+    start adbd
     setprop sys.usb.state ${sys.usb.config}
 
+# MOCHA-A14 (K-111-bis, entrada 67): este bloque SI es el que se dispara --
+# post_process_props.py:32-42 fuerza ",adb" en persist.sys.usb.config cuando
+# ro.adb.secure=0 (nuestro caso; medido en build 20261216-075502: "# Value
+# overridden by post_process_props.py. Original value: rndis"). La config
+# enviada es rndis,adb, pero el alias "adb" (ffs) DESBALANCEA disable_depth:
+# ffs_function_enable (android.c:259-268) llama android_disable con el
+# functionfs sin abrir (nuestro adbd es solo-TCP y nunca lo abre) -> depth
+# 1->2->3 -> android_enable nunca llega a usb_gadget_connect -> sin pullup(1),
+# sin rndis0, sin enumeracion (deadlock medido en boots #16/#17). Fix:
+# escribir "functions rndis" fijo (sin el alias ffs; adb por USB es imposible
+# de todos modos: f_fs 3.10 sin AIO) y arrancar adbd TCP:5555 igual.
 on property:sys.usb.config=rndis,adb
     write /sys/class/android_usb/android0/enable 0
     write /sys/class/android_usb/android0/idVendor 0955
     write /sys/class/android_usb/android0/idProduct CF08
-    write /sys/class/android_usb/android0/functions ${sys.usb.config}
+    write /sys/class/android_usb/android0/functions rndis
     write /sys/class/android_usb/android0/enable 1
     start adbd
     setprop sys.usb.state ${sys.usb.config}
@@ -75,3 +89,24 @@ on property:sys.usb.config=adb
     write /sys/class/android_usb/android0/enable 1
     start adbd
     setprop sys.usb.state ${sys.usb.config}
+
+# MOCHA-A14 (K-110, entrada 64): canal de acceso USB-Ethernet (RNDIS). adbd es
+# solo-TCP desde MOCHA-A13 (el f_fs de kernel 3.10 no tiene .aio_read/.aio_write
+# y el adbd de A12+ solo sabe moverse por AIO: io_submit -> EINVAL medido, ver
+# packages/modules/adb/daemon/main.cpp:239), de modo que el transporte util por
+# USB es rndis0 + TCP:5555 (service.adb.tcp.port lo pone init.tn8.rc en on boot
+# y en boot_completed). La IP estatica la pone mocha-rndis-ip.sh (dominio
+# permissive en fase de depuracion: sepolicy/mocha/rndis_ip.te; copia a
+# system/bin por mocha.mk). Lado host: sudo ip addr add 192.168.99.1/24 dev
+# <usbX> + adb connect 192.168.99.2:5555.
+service mocha_rndis_ip /system/bin/mocha-rndis-ip.sh
+    class core
+    user root
+    oneshot
+    disabled
+
+on property:sys.usb.state=rndis
+    start mocha_rndis_ip
+
+on property:sys.usb.state=rndis,adb
+    start mocha_rndis_ip

@@ -271,23 +271,97 @@ service bugreport /system/bin/dumpstate -d -p -B -o /data/data/com.android.shell
 # unified scaling setup
 import /vendor/etc/init/hw/init.ussrd.rc
 
-# Thie yields each tegra wdt expiration to be at 30 secs and fourth expiration for reboot at 120 secs.
-service watchdogd /system/watchdogd 10 110
+# MOCHA-A14 (entrada 52): RUTA CORREGIDA /system/watchdogd -> /system/bin/watchdogd.
+# La ruta vieja NO existía (medido: staging system/watchdogd ausente) => init nunca
+# pudo exec => el watchdog HW jamás se activó (por eso watchdogd no aparecía en los
+# boots #7/#8). ARGS 10 30: watchdogd setea timeout=interval+margin=40s (rango
+# pedido por el usuario 30-60s; MIUI viejo: 10 110 => 120s) y patea cada 10s =>
+# tolera 3 pateeados perdidos antes del reset. NOWAYOUT=y (defconfig:646): abierto
+# = no parable; si watchdogd muere, watchdog_release (watchdog_dev.c:489) limpia
+# WDOG_DEV_OPEN (re-apertura posible) + ping de keepalive + HW sigue vivo => init
+# reinicia el servicio y watchdog_start es no-op si ya ACTIVE (:106-107) => re-patea
+# en segundos (<<40s). Cuelgue que deje de patear = reset HW sin botón (entrada 52).
+# Comment original MIUI (conservado; su cálculo no coincidía con el código):
+# "Thie yields each tegra wdt expiration to be at 30 secs and fourth expiration
+# for reboot at 120 secs."
+service watchdogd /system/bin/watchdogd 10 30
     class core
     seclabel u:r:watchdogd:s0
 
 #Logcat in cache folder while is in bootanimation
-service logger /system/bin/logcat -b all -D -f /cache/boot_log.txt
-    class main
+# MOCHA-A14 (Fase 5, entrada 47): ROTACIÓN añadida (-r 4096 -n 4 ≈ tope 20 MB).
+# Medido: sin rotación, en los boots con crash-loop (#4/#5/#6 — SF y
+# mediaextractor en bucle) el servicio —que corre desde post-fs-data hasta
+# boot_completed, y en un hang boot_completed NUNCA llega— volcó sin límite
+# 339 MiB (/cache/boot_log.txt = 355,836,928 B, mtime dic 15 03:02 dispositivo)
+# y llenó /cache al 100% (349,663/353,759 KiB, 0 libres), bloqueando la
+# escritura de /cache/recovery/command (instalación #5, primera tentativa)
+# y amenazando con asfixiar /cache/screen_log.txt (nueva captura del log del
+# kernel, entrada 47). El rm de post-fs-data no basta: el crecimiento ocurre
+# DURANTE el mismo boot (spam de crash-loops ~80 MiB/h medido en el archivo).
+# [mocha] servicio 'logger' (logcat -b all -> /cache/boot_log.txt) ELIMINADO:
+# ahogaba RAM anónima e I/O (kswapd0/iowait) y llenaba /cache.
+
+# MOCHA-A14 (K166): "stopwatch" acotado del logger. La captura se extiende ~120 s
+# más allá de boot_completed para DIAGNOSTICAR el apagado de pantalla (síntoma
+# central: backlight 102->14->0 ~13 s post-boot) + el no-render de iconos. Acota
+# la RAM (riesgo OOM K132: logcat -b all puede acumular RAM anónima) y el disco
+# (rotación -r 4096 -n 4). Scaffolding temporal — retirar cuando sea estable.
+# [mocha] mocha_logger_stopwatch ELIMINADO (solo servía para parar 'logger').
+
+# [mocha] disparador mocha.logger.stop.trigger ELIMINADO (junto al logger).
+
+# MOCHA-A14 (opción B / diagnóstico GPU): sonda EGL de la pila NVIDIA (Tegra K1/GK20A).
+# Se lanza en post-fs-data, ANTES de que surfaceflinger entre en crash-loop. Las fases
+# 1-2 (dlopen de los blobs NVIDIA + dlsym de símbolos de registro de client functions +
+# vuelco de /proc/self/maps) se escriben SIN BUFFER en /data/local/tmp/glprobe.txt con
+# watchdog interno alarm(25) (--log). Diagnostican namespace/enlazado de los blobs en
+# A14 sin depender de adb. La fase 3 (eglInitialize) puede abortar por el bug de
+# queryString de libEGL, pero las fases 1-2 ya quedarán volcadas. Retirar al arreglar GPU.
+service mocha_glprobe /system/bin/mocha_glprobe --log /data/local/tmp/glprobe.txt
+    class core
     user root
-    group root system
     disabled
     oneshot
 
+# MOCHA-A14 (K137): captura del arbol de procesos + memoria durante el boot.
+# Forense K136 mostro thrashing (kswapd0 64%) y un 'sh' con ~500k faults.
+# Este servicio vuelca cada 2s a /cache/mem_capture.txt para identificar al
+# culpable. Se lanza en post-fs-data y dura ~5 minutos (150 iteraciones).
+service mocha_mem_capture /system/bin/sh /system/bin/mocha-mem-capture.sh
+    class core
+    user root
+    disabled
+    oneshot
+    seclabel u:r:mocha_mem_capture:s0
+
+# MOCHA-A14 (K147): post-mortem del boot. K146 dejo SF en crash-loop (~13 s)
+# SIN tombstones y sin adb util (solo RNDIS, host sin root). Este servicio
+# espera ~75 s tras post-fs-data y vuelca logcat (puntual, nunca continuo:
+# lección K132) + dmesg + ps + props + sf.err a /data/local/tmp/mocha_diag/,
+# legible desde TWRP sin adb ni sudo. Ver cabecera del script.
+service mocha_diag /system/bin/sh /system/bin/mocha-diag.sh
+    class core
+    user root
+    disabled
+    oneshot
+    seclabel u:r:mocha_diag:s0
+
 on post-fs-data
-    # Clear existing log and start the service
-    rm /cache/boot_log.txt
-    start logger
+    # [mocha] logger ELIMINADO: sin arranque ni limpieza de /cache/boot_log.txt.
+    # MOCHA-A14 (opción B): sonda EGL/GPU NVIDIA antes del crash-loop de SF.
+    start mocha_glprobe
+    # MOCHA-A14 (K140): mocha_mem_capture REACTIVADO (version enriquecida).
+    # El boot K139 se cuelga (pantalla negra) sin ANR/tombstone/dropbox => hay que
+    # VER donde se detiene. La nueva version vuelca a /cache/boot_trace.txt el
+    # estado de init.svc.*, loadavg y top RSS cada 2s (~6 min). El overhead del
+    # bucle es asumible porque el logcatd (1.38GB) ya esta desactivado.
+    # [mocha ruta GPU] OFF: este servicio generaba ~96% ruido SELinux (avc:)
+    # que tapaba el dmesg de GPU/DC. Se reactiva solo si hace falta captura de memoria.
+    # start mocha_mem_capture
+    # MOCHA-A14 (K147): post-mortem del boot — T+75 s vuelca logcat/dmesg/ps/
+    # props/sf.err a /data/local/tmp/mocha_diag/ (legible desde TWRP).
+    start mocha_diag
 
 on property:sys.boot_completed=1
     # Repetir el chmod de K-51: si nvavp probea despues de 'on init' (modulo diferido o AVP OS
@@ -295,8 +369,7 @@ on property:sys.boot_completed=1
     # repetirlo aqui sale barato y garantiza el nodo correcto antes de cualquier disparo.
     chmod 0666 /dev/tegra_avpchannel
     chmod 0666 /dev/tegra_audio_avpchannel
-    # Stop the logger service
-    stop logger
+    # [mocha] mocha_logger_stopwatch ELIMINADO (el logger ya no existe).
     # Disable AudioFx (crash-loop on this device)
     exec /system/bin/pm disable org.lineageos.audiofx
     # CPU: interactive governor with aggressive boost for stable video

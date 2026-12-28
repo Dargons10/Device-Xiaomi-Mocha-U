@@ -33,6 +33,18 @@ on post-fs-data
     chmod 0644 /sys/devices/platform/host1x/tegradc.0/color_filter
     chmod 0644 /sys/devices/platform/host1x/tegradc.0/color_filter_rgb
 
+    # MOCHA-R66 (28-dic 2026): precarga de la clave RSA pública del host de desarrollo.
+    # adbd (frameworks/native/libs/adbd_auth/adbd_auth.cpp:393) carga las claves de
+    # "/adb_keys" y "/data/misc/adb/adb_keys". Al volcar aquí la clave del PC de desarrollo,
+    # adbd confía en él sin pedir el diálogo «¿Permitir depuración USB?». Se hace en
+    # post-fs-data (tras montar /data, antes del 'start adbd' de on boot) y solo si aún no
+    # hay claves del usuario, para no pisar las que se añadan desde la UI.
+    mkdir /data/misc/adb 0771 system system
+    copy /system/etc/adb_keys_mocha /data/misc/adb/adb_keys
+    chown system system /data/misc/adb/adb_keys
+    chmod 0640 /data/misc/adb/adb_keys
+    restorecon /data/misc/adb/adb_keys
+
 
 on init
     # Mount a tmpfs into /mnt/tmp for hosting nvram, phs shared memory
@@ -140,6 +152,17 @@ on property:ro.boot.mocha_jit=1
 # (La IP aparece en Ajustes > Wi-Fi > red, o en el volcado /data/local/tmp/mocha/props*.txt.)
 on boot
     setprop service.adb.tcp.port 5555
+    # MOCHA-A14 (K148): el relanzamiento forzado de abajo vive en
+    # boot_completed, que NUNCA llega mientras SF este en crash-loop: adbd se
+    # queda con el transporte que tenia (USB-only, f_fs 3.10 sin AIO) y el
+    # 5555 no escucha (medido en K147: ARP de la tablet OK, TCP 5555 cerrado).
+    # Relanzar aqui, con la propiedad ya puesta, abre el listener TCP aunque
+    # el boot no complete: adb en vivo por RNDIS (192.168.99.2:5555) durante
+    # el crash-loop. Si adbd aun no arranco, 'stop' es no-op y el start lo
+    # lanza con la propiedad puesta; el 'start adbd' posterior del gatillo
+    # sys.usb.config queda no-op.
+    stop adbd
+    start adbd
 
 # MOCHA-A13 (28-11 21:55): no basta con la propiedad. En A12+ NINGUN .rc de AOSP relanza adbd
 # cuando cambia service.adb.tcp.port (la regla "on property:service.adb.tcp.port=5555 -> stop/start

@@ -97,3 +97,29 @@ write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 300000
 write /sys/devices/system/cpu/cpu1/online 0
 write /sys/devices/system/cpu/cpu2/online 0
 write /sys/devices/system/cpu/cpu3/online 0
+
+# MOCHA-A14 (Fase 5, entrada 48): captura continua del log del kernel a
+# /cache/screen_log.txt (script initfiles/screen_log.sh copiado a system/bin
+# por mocha.mk; reglas DT en sepolicy/mocha/screen_log.te + file_contexts).
+# Sirve para leer el estado del kernel tras un hang de arranque (el USB no
+# enumera durante los hangs — boots #4/#5/#6/#7 — y logcat se pierde; /cache
+# sobrevive). class core para arrancar cuanto antes; el bucle del script
+# reintenta solo mientras /cache no esté montado; user root: DAC para crear
+# el fichero en /cache (root:root).
+# El servicio ejecuta el script DIRECTAMENTE (shebang #!/system/bin/sh) con
+# dominio propio screen_log — NO vía sh explícito: medido boot #7
+# (/cache/boot_log.txt 07:47:32): init no puede transicionar a shell
+# ("File /system/bin/sh (labeled u:object_r:shell_exec:s0) has incorrect
+# label or no domain transition from u:r:init:s0"). Plantilla funcional:
+# bt_loader (init.t124.rc:103 + mocha/bt_loader.te:18-26).
+# user system (NO root) — entrada 49: medido boot #8, /cache es system:cache
+# drwxrwx--- (0770) => root no es dueño ni grupo y necesita CAP_DAC_OVERRIDE,
+# que screen_log no puede pedir (neverallow system/sepolicy/private/domain.te:499
+# vía la macro privada dac_override_allowed, no ampliable desde DT). Con uid
+# system (dueño de /cache) el DAC pasa sin capacidades; dmesg OK (sin
+# CONFIG_SECURITY_DMESG_RESTRICT ni sysctl dmesg_restrict medido). Evidencia
+# boot #8: 517 AVCs dac_override/dac_read_search (comm=screen_log.sh) y
+# /cache/screen_log.txt nunca se creó.
+service screen_log_capture /system/bin/screen_log.sh
+class core
+user system

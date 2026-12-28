@@ -1,2 +1,31 @@
 #!/system/bin/sh
-service call SurfaceFlinger 1008 i32 1
+#
+# Force GPU (client) composition, and keep it forced.
+#
+# SurfaceFlinger's raw transaction code 1008 is "Toggle forced GPU
+# composition"; the payload is a boolean:
+#
+#   case 1008: // Toggle forced GPU composition.
+#       sfdo_forceClientComposition(data.readInt32() != 0);
+#
+# Letting the Tegra HWC composite by itself walks this port into
+# hwcomposer.tegra.so's glc_set -> create_graphic_buffer and
+# NvGrDecompressBuffer paths. Neither survives a full session on Android 14:
+# the composer goes down, init counts that and turns it into a userspace
+# reboot, and the device never gets past the boot animation. With client
+# composition forced, the composer stays out of the way and the GPU draws.
+#
+# This is not an Android 5 leftover: in this tree the transaction code is
+# live, and removing the script is what caused the boot animation loop of
+# 2026-11-19. Do not delete it without booting a build without it first.
+#
+# The cost is GPU work for every frame on a Kepler GK20A driving a
+# 1536x2048 panel, which is worth revisiting once the HWC paths are fixed.
+# [mocha round-21 Camino 2] DISABLED for the device-composition experiment.
+# The GPU-executor route is dead on this build (hwc_vk library absent, HWC logs
+# "GPU-executor INACTIVE"), so forcing client composition leaves nobody to draw
+# the frame -> bright black. We let the Tegra HWC drive the DC planes instead;
+# TegraLayoutFromModifier now accepts kind 0x00 so the modifier rejection that
+# motivated this force no longer applies. Re-enable by restoring the line below
+# if the device path re-exposes the glc_set reboot loop.
+# service call SurfaceFlinger 1008 i32 1

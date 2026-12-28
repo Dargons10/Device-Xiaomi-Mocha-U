@@ -22,4 +22,7 @@
 /devices/platform/tegra-ehci.*/usb*                     auto                auto      defaults                                               voldmanaged=usb:auto
 /devices/tegra-ehci.*/usb*                              auto                vfat      defaults                                               voldmanaged=usb:auto
 /dev/block/platform/sdhci-tegra.2/by-num/p1             /sdcard             vfat      defaults                                               recoveryonly
-/dev/block/zram0                                        none                swap      defaults	                                             zramsize=805306368
+# MOCHA-A14 (K136): zram 768MB->1GB. Forense boot K135c (dropbox system_server_pre_watchdog):
+# kswapd0 63% CPU, system_server 3686 major faults, lmkd activo, 24% iowait => thrashing.
+# Dispositivo ~1.9GB RAM; mas swap comprimido evita el swap-storm que bloqueaba pthread_create.
+/dev/block/zram0                                        none                swap      defaults	                                             zramsize=1073741824

@@ -43,6 +43,15 @@ on early-init
 
 # shim de atomic también para los HAL vendor que lo necesiten (setenv por servicio):
 #   service vendor.hwcomposer-2-1 ...  setenv LD_PRELOAD /vendor/lib/libshim_atomic.so
+#
+# CORRECCIÓN 2026-12-15 (boot #15 medido, entrada 62): el setenv LD_PRELOAD por servicio
+# resultó INEFICAZ para los HALs (mismo error de símbolos android_atomic_*, y cero rastro
+# en el log porque el stderr de los servicios va a /dev/null). El patrón que SÍ funciona
+# en este dispositivo es el dlopen explícito con RTLD_GLOBAL al inicio del main() del
+# servicio (réplica del loadGlobalShims de CameraWrapper, medido OK boot #14/#15):
+#   patches/hardware/interfaces/0007-...-shim-atomic-dlopen (composer+allocator)
+#   patches/frameworks/native/0003-surfaceflinger-shim-atomic-dlopen
+# Los rc con setenv fueron revertidos.
 
 # --- 2026-10-26 (F6): sonda NvCPL sin tocar la GPU --------------------------------------
 # `mocha_glprobe --nvcpl` SOLO llama a libnvcpl.so (nada de EGL/GPU). Se arranca en
