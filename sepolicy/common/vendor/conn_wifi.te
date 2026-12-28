@@ -1,6 +1,7 @@
 # wifi mac loading service
-type conn_wifi, domain;
-type conn_wifi_exec, exec_type, file_type, vendor_file_type;
+# MOCHA-A14 (Fase 4): declaraciones retiradas — duplicadas exactas de
+# mocha/conn_wifi.te:14-15 (checkpolicy: Duplicate declaration). Las reglas
+# de abajo quedan y referencian los tipos de mocha/.
 
 init_daemon_domain(conn_wifi)
 

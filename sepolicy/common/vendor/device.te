@@ -19,7 +19,10 @@ type quadd_device, dev_type;
 type quadd_auth_device, dev_type;
 
 # /dev/hidraw[0-9]
-type hidraw_device, dev_type, mlstrustedobject;
+# MOCHA-A14 (Fase 4): declaración retirada — A14 declara hidraw_device en
+# system/sepolicy/public/device.te:67 (solo dev_type, sin mlstrustedobject);
+# la duplicación reventaba checkpolicy. Los allow de system_server/system_app
+# y la etiqueta /dev/hidraw[0-9] quedan igual.
 
 # Tsec device
 type tsec_device, dev_type, mlstrustedobject;
@@ -28,7 +31,9 @@ type tsec_device, dev_type, mlstrustedobject;
 type pmqos_device, dev_type;
 
 # Tegra graphics devices
-type tegradc_device, dev_type;
+# MOCHA-A14 (Fase 4): retirada la declaración de tegradc_device — duplicada
+# exacta de mocha/file.te:35 (checkpolicy: Duplicate declaration). Se mantiene
+# tegracec_device (declarado solo aquí).
 type tegracec_device, dev_type;
 
 # /dev/block/mmcblk0rpmb

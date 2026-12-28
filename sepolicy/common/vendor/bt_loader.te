@@ -12,8 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-type bt_loader, domain;
-type bt_loader_exec, exec_type, file_type, vendor_file_type;
+# MOCHA-A14 (Fase 4): declaraciones retiradas — duplicadas de
+# mocha/bt_loader.te:18-19 (checkpolicy: Duplicate declaration). Gana la de
+# mocha/: bt_loader.sh se instala en system/bin (mocha.mk:90), por lo que
+# vendor_file_type no aplica (la versión common/vendor lo tenía). Las reglas
+# de abajo (init_daemon_domain, allows) quedan y referencian los tipos de
+# mocha/ (misma política mergeada).
 
 init_daemon_domain(bt_loader)
 set_prop(bt_loader, vendor_bdaddr_prop)

@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-type hal_drm_widevine, domain;
+# MOCHA-A14 (Fase 4): declaraciones de tipo retiradas — duplicadas de
+# mocha/hal_drm_widevine.te:10,12 (checkpolicy: Duplicate declaration).
+# Las reglas quedan y referencian los tipos de mocha/.
 hal_server_domain(hal_drm_widevine, hal_drm)
 
-type hal_drm_widevine_exec, file_type, exec_type, vendor_file_type;
 init_daemon_domain(hal_drm_widevine)
 
 vndbinder_use(hal_drm_default)

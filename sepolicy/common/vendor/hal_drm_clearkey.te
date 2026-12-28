@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-type hal_drm_clearkey, domain;
+# MOCHA-A14 (Fase 4): declaraciones de tipo retiradas — duplicadas de
+# mocha/hal_drm_clearkey.te:10,12 (checkpolicy: Duplicate declaration).
+# (clearkey@1.4 ya salió del producto en Fase 1; tipos y reglas quedan
+# inertes pero válidos.)
 hal_server_domain(hal_drm_clearkey, hal_drm)
 
-type hal_drm_clearkey_exec, file_type, exec_type, vendor_file_type;
 init_daemon_domain(hal_drm_clearkey)
 
 vndbinder_use(hal_drm_clearkey)
