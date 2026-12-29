@@ -1,0 +1,8 @@
+# MOCHA-A14 (29-dic-2026): watchdogd accede a libnvomxadaptor.so (OMX vendor NVIDIA)
+# y le deniegan read+getattr sobre same_process_hal_file: medido 72+72 denegaciones
+# en 2h (~1/50s) en la tormenta audit del 29-dic (logcat 08:46-10:53). Mismo tipo
+# de fichero que ya concede flags_health_check (hal_drm_widevine.te y antecedentes
+# en graphics.te, entrada 45): otorgar desde politica vendor a dominio de plataforma.
+# watchdogd es dominio de plataforma PUBLICO (system/sepolicy/public/watchdogd.te),
+# por lo que la referencia compila en la politica vendor.
+allow watchdogd same_process_hal_file:file { read getattr };

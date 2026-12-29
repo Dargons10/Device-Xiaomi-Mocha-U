@@ -350,6 +350,10 @@ SELINUX_IGNORE_NEVERALLOWS := true
 # comentario 2026-10-29 de arriba). Las entradas de root_file_contexts (canal
 # LOCAL_FILE_CONTEXTS, retirado en A14) se migraron a sepolicy/mocha/file_contexts.
 # Verificar en el primer build: strings out/.../file_contexts.bin | grep -E "^/gl|bin/hw".
+# 2026-12-29: se anade sepolicy/mocha/watchdogd.te (fichero nuevo en directorio ya
+# declarado). Se toca este BoardConfig a proposito, solo con este comentario, para que
+# kati re-parsee y el $(wildcard) de los directorios de sepolicy vuelva a listarlos
+# (trampa documentada arriba; mismo procedimiento que la entrada 2026-10-29).
 BOARD_VENDOR_SEPOLICY_DIRS += \
     device/xiaomi/mocha/sepolicy/mocha \
     device/xiaomi/mocha/sepolicy/lineage-common \

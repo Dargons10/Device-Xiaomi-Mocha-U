@@ -42,3 +42,11 @@ allow screen_log toolbox_exec:file rx_file_perms;
 #  en el build 20261215-191140, FAILED vendor_sepolicy.cil.raw a los 1:48.)
 allow screen_log cache_file:dir { search add_name write };
 allow screen_log cache_file:file { create open write getattr };
+
+# MOCHA-A14 (29-dic-2026): 2 permisos que faltaban, medidos en logcat 2h (tormenta
+# audit: ~163 ioctl + ~156 syslog_read, ~1/min cada uno). El bucle del script usa
+# dmesg (syslog(2) => tclass=system hacia u:r:kernel, no kmsg_device: ya documentado
+# arriba) e ioctl sobre el fichero de captura. Predominancia de precedentes: la
+# regla a dominios de plataforma desde politica vendor existe (graphics.te, entrada 45).
+allow screen_log cache_file:file ioctl;
+allow screen_log kernel:system syslog_read;
