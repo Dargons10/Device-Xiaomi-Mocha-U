@@ -361,7 +361,14 @@ on post-fs-data
     # start mocha_mem_capture
     # MOCHA-A14 (K147): post-mortem del boot — T+75 s vuelca logcat/dmesg/ps/
     # props/sf.err a /data/local/tmp/mocha_diag/ (legible desde TWRP).
-    start mocha_diag
+    # MOCHA-A14 (29-dic-2026): OFF por defecto. El volcado corria en CADA boot
+    # (~10-23 min: 5 snapshots + screencap/am/cmd) y generaba 2593 avc en 4 min
+    # (binder a system_server/servicemanager, shell_data_file, system_file): el
+    # mayor foco de ruido SELinux tras matar el crash-loop de widevine. SF lleva
+    # estable desde K156 y el post-mortem del crash-loop ha cumplido su ciclo de
+    # vida. Mismo criterio que mocha_mem_capture (arriba): se arranca a mano con
+    # "start mocha_diag" cuando haga falta diagnostico.
+    # start mocha_diag
 
 on property:sys.boot_completed=1
     # Repetir el chmod de K-51: si nvavp probea despues de 'on init' (modulo diferido o AVP OS
