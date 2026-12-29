@@ -204,6 +204,15 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/initfiles/mocha-mem-capture.sh:system/bin/mocha-mem-capture.sh
 
+# MOCHA (29-dic-2026): fix del governor devfreq de la GPU. El nodo
+# /sys/class/devfreq/gk20a.0 no existe cuando init dispara "on boot" (~T+110 s),
+# y el write suelto de power.mocha.rc fallaba con "No such device" -> GPU clavada
+# a 72 MHz (parpadeo/ANR al tocar). Este script ESPERA al nodo y fija
+# simple_ondemand + min_freq 396 MHz. Servicio mocha_gpu_devfreq en
+# initfiles/power.mocha.rc.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/initfiles/mocha_gpu_devfreq.sh:system/bin/mocha_gpu_devfreq.sh
+
 # MOCHA-A14 (K147): script post-mortem del boot — a T+75 s vuelca
 # logcat/dmesg/ps/props/sf.err a /data/local/tmp/mocha_diag/, legible desde
 # TWRP sin adb ni sudo. Servicio mocha_diag en initfiles/init.tegra.rc;

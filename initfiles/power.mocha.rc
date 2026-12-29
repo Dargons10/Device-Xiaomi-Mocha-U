@@ -13,24 +13,22 @@
  * limitations under the License.
  */
 
-# MOCHA-A14 (29-dic-2026): suelo GPU persistente en el arranque. Los bloques de
-# perfil de abajo solo aplican con sys.perf.profile (no se fija en boot) y el
-# governor por defecto nvhost_podgov NO escala: la GPU se clavaba en 72 MHz
-# (parpadeo/ANR al tocar, medido 28/29-dic). Fix medido por pi 29-dic 08:47:
-# simple_ondemand + min 396 MHz escala a 540 MHz bajo carga (gk20a.0 existe en
-# 'on boot': el probe del GPU ocurre en el arranque del kernel).
-on boot
-  write /sys/class/devfreq/gk20a.0/governor simple_ondemand
-  write /sys/class/devfreq/gk20a.0/min_freq 396000000
-
-on property:sys.boot_completed=1
-  # Reintento garantizado: si gk20a.0 aun no estaba registrado en el sysfs
-  # cuando disparo "on boot" (el probe del GPU puede ir detras), aqui el
-  # devfreq ya existe con certeza. Los writes son idempotentes: si "on boot"
-  # acerto, esto re-escribe los mismos valores sin efecto. Coste del plan B:
-  # la GPU mantiene el governor de kernel (~72 MHz podgov) hasta ~T+100 s.
-  write /sys/class/devfreq/gk20a.0/governor simple_ondemand
-  write /sys/class/devfreq/gk20a.0/min_freq 396000000
+# MOCHA-A14 (29-dic-2026): suelo GPU persistente en el arranque. El governor
+# por defecto nvhost_podgov NO escala: la GPU se clavaba en 72 MHz (parpadeo/
+# ANR al tocar). Fix medido 29-dic: simple_ondemand + min 396 MHz escala a
+# 540 MHz bajo carga.
+#
+# El write suelto en "on boot" FALLABA con "No such device": el nodo
+# /sys/class/devfreq/gk20a.0 no existe ainda cuando init dispara "on boot"
+# (~T+110 s), porque el probe/registro del devfreq va detras. Por eso ahora se
+# usa un servicio oneshot que ejecuta mocha_gpu_devfreq.sh, el cual ESPERA al
+# nodo (bucle con timeout) y entonces fija governor + min_freq. Idempotente.
+service mocha_gpu_devfreq /system/bin/sh /system/bin/mocha_gpu_devfreq.sh
+    class late_start
+    user root
+    group root
+    oneshot
+    seclabel u:r:mocha_diag:s0
 
 # power save
 on property:sys.perf.profile=0
