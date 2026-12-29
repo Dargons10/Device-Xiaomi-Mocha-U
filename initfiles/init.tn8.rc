@@ -11,6 +11,13 @@ import /vendor/etc/init/hw/init.tn8_common.rc
 import /vendor/etc/init/hw/init.t124.rc
 import /vendor/etc/init/hw/init.cal.rc
 import /vendor/etc/init/hw/init.tn8.usb.rc
+# MOCHA-A14 (29-dic-2026): power.mocha.rc se instalaba (mocha.mk:489) pero
+# NADIE lo importaba: init.rc solo carga init.${ro.hardware}.rc y este
+# encadenaba tegra/tn8_common/t124/cal/usb — power.mocha.rc era codigo muerto
+# (verificado el 29-dic en dispositivo: setprop sys.perf.profile=1 sin efecto,
+# scheduler noop en vez de row). Se importa aqui para activar su bloque GPU
+# persistente (on boot + reintento en boot_completed) y los perfiles de energia.
+import /vendor/etc/init/hw/power.mocha.rc
 
 on post-fs-data
     # Fix memcg cgroup.procs permissions so system_server (uid 1000) can write

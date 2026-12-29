@@ -13,6 +13,25 @@
  * limitations under the License.
  */
 
+# MOCHA-A14 (29-dic-2026): suelo GPU persistente en el arranque. Los bloques de
+# perfil de abajo solo aplican con sys.perf.profile (no se fija en boot) y el
+# governor por defecto nvhost_podgov NO escala: la GPU se clavaba en 72 MHz
+# (parpadeo/ANR al tocar, medido 28/29-dic). Fix medido por pi 29-dic 08:47:
+# simple_ondemand + min 396 MHz escala a 540 MHz bajo carga (gk20a.0 existe en
+# 'on boot': el probe del GPU ocurre en el arranque del kernel).
+on boot
+  write /sys/class/devfreq/gk20a.0/governor simple_ondemand
+  write /sys/class/devfreq/gk20a.0/min_freq 396000000
+
+on property:sys.boot_completed=1
+  # Reintento garantizado: si gk20a.0 aun no estaba registrado en el sysfs
+  # cuando disparo "on boot" (el probe del GPU puede ir detras), aqui el
+  # devfreq ya existe con certeza. Los writes son idempotentes: si "on boot"
+  # acerto, esto re-escribe los mismos valores sin efecto. Coste del plan B:
+  # la GPU mantiene el governor de kernel (~72 MHz podgov) hasta ~T+100 s.
+  write /sys/class/devfreq/gk20a.0/governor simple_ondemand
+  write /sys/class/devfreq/gk20a.0/min_freq 396000000
+
 # power save
 on property:sys.perf.profile=0
   write /sys/block/mmcblk0/queue/scheduler "noop"
@@ -20,7 +39,7 @@ on property:sys.perf.profile=0
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 1044000
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
   write /sys/kernel/tegra_gpu/gpu_floor_state 1
-  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
   write /sys/kernel/tegra_gpu/gpu_cap_state 1
   write /sys/kernel/tegra_gpu/gpu_cap_rate 396000000
   write /sys/module/input_cfboost/parameters/boost_enabled 1
@@ -43,7 +62,7 @@ on property:sys.perf.profile=3
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 1530000
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
   write /sys/kernel/tegra_gpu/gpu_floor_state 1
-  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
   write /sys/kernel/tegra_gpu/gpu_cap_state 1
   write /sys/kernel/tegra_gpu/gpu_cap_rate 540000000
   write /sys/module/input_cfboost/parameters/boost_enabled 0
@@ -62,7 +81,7 @@ on property:sys.perf.profile=1
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 1836000
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
   write /sys/kernel/tegra_gpu/gpu_floor_state 1
-  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
   write /sys/kernel/tegra_gpu/gpu_cap_state 1
   write /sys/kernel/tegra_gpu/gpu_cap_rate 852000000
   write /sys/module/input_cfboost/parameters/boost_enabled 0
@@ -86,7 +105,7 @@ on property:sys.perf.profile=2
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2218000
   write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
   write /sys/kernel/tegra_gpu/gpu_floor_state 1
-  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
   write /sys/kernel/tegra_gpu/gpu_cap_state 1
   write /sys/kernel/tegra_gpu/gpu_cap_rate 852000000
   write /sys/module/input_cfboost/parameters/boost_enabled 1
@@ -127,7 +146,7 @@ on property:sys.perf.undervoltage=0
 #  write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 1530000
 #  write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
 #  write /sys/kernel/tegra_gpu/gpu_floor_state 1
-#  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+#  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
 #  write /sys/kernel/tegra_gpu/gpu_cap_state 1
 #  write /sys/kernel/tegra_gpu/gpu_cap_rate 540000000
 #  write /sys/module/input_cfboost/parameters/boost_freq 1044000
@@ -148,7 +167,7 @@ on property:sys.perf.undervoltage=0
 #  write /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 1836000
 #  write /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 204000
 #  write /sys/kernel/tegra_gpu/gpu_floor_state 1
-#  write /sys/kernel/tegra_gpu/gpu_floor_rate 72000000
+#  write /sys/kernel/tegra_gpu/gpu_floor_rate 396000000
 #  write /sys/kernel/tegra_gpu/gpu_cap_state 1
 #  write /sys/kernel/tegra_gpu/gpu_cap_rate 708000000
 #  write /sys/module/input_cfboost/parameters/boost_freq 1044000
