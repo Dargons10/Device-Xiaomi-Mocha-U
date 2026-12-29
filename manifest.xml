@@ -50,8 +50,17 @@
             <name>IDrmFactory</name>
             <instance>default</instance>
         </interface>
-        <fqname>@1.3::ICryptoFactory/widevine</fqname>
-        <fqname>@1.3::IDrmFactory/widevine</fqname>
+        <!-- MOCHA-A14 (29-dic-2026): fuera las fqname @1.3 widevine (CDM roto desde K165:
+             el prebuilt libwvhidl.so exige MessageLite::InternalSerializeWithCachedSizesToArray,
+             simbolo que ningún protobuf del sistema exporta => CANNOT LINK EXECUTABLE). El rc
+             esta 'disabled' pero hwservicemanager RELANZABA el binario como lazy HAL por estas
+             fqname: un cliente lo pide -> init lo lanza -> el linker falla -> crash a 1 Hz ->
+             init marca sys.init.updatable_crashing=1 (service.cpp:380-381, >4 crashes) ->
+             flags_health_check resetea flags sin efecto y rescanea ~185 tipos de propiedad por
+             ejecucion => tormenta audit medida 29-dic (~10.7k AVC/2h, 95% flags_health_check),
+             'audit: rate limit exceeded' (ring buffer kmsg a ~8 min) y drenaje de bateria.
+             Sin fqname el lazy start muere. DRM no esencial para boot/UI; prebuilt+rc quedan
+             instalados 'disabled' (vendor/xiaomi/mocha/widevine). -->
         <!-- MOCHA-A14 (Fase 1): fuera las fqname @1.4 clearkey; el modulo
              android.hardware.drm@1.4-service.clearkey no existe en A14 (auditoria
              06 s4/s5). El CDM real es Widevine @1.3 (prebuilt de vendor/xiaomi/mocha). -->
