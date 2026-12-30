@@ -1037,6 +1037,12 @@ static void loadGlobalShims()
         "libmocha_cpp_shim.so",      /* arrastra libc++ (std::ios_base::Init) */
         "libmocha_sensor_shim.so",   /* Singleton<SensorManager>, SensorManager, CameraMetadata, Fence */
         "libshim_atomic.so",         /* android_atomic_inc / android_atomic_dec */
+        /* [mocha 2026-12-29] El blob camera.vendor.tegra.so referencia símbolos
+         * NvCameraCore_* / NvMM* que NO están en su DT_NEEDED; los exporta
+         * libnvmm_camera_v3.so. Sin pre carga, hw_get_module_by_class() no puede
+         * resolverlos y da «failed to open vendor camera module» -> 0 cámaras.
+         * Se precarga con RTLD_GLOBAL en el grupo sphal, igual que los shims. */
+        "libnvmm_camera_v3.so",      /* NvCameraCore_*, NvMMCameraDeviceDetect, NvMMUtil* */
     };
 
     /*
@@ -1131,6 +1137,21 @@ static int check_vendor_module()
 
     loadGlobalShims();
     prepareImagerDevices();
+
+    /* [mocha 2026-12-29] diagnóstico: el hw_get_module_by_class (vía
+     * android_load_sphal_library) falla con «unknown» (dlerror null). Intentamos
+     * un dlopen RTLD_GLOBAL del mismo blob para ver el error real del linker y
+     * si los símbolos resuelven fuera del namespace sphal. */
+    {
+        void *vh = dlopen("/system/vendor/lib/hw/camera.vendor.tegra.so",
+                          RTLD_NOW | RTLD_GLOBAL);
+        if (vh) {
+            ALOGI("diag: dlopen RTLD_GLOBAL del vendor OK (símbolos resuelven fuera de sphal)");
+            dlclose(vh);
+        } else {
+            ALOGE("diag: dlopen RTLD_GLOBAL del vendor FALLA: %s", dlerror());
+        }
+    }
 
     rv = hw_get_module_by_class("camera", "vendor", (const hw_module_t **)&gVendorModule);
     if (rv) {
