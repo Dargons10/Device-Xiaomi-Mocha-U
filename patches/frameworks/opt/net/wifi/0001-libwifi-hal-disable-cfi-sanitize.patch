@@ -1,0 +1,14 @@
+diff --git a/libwifi_hal/Android.bp b/libwifi_hal/Android.bp
+index 9e75776fb..40dc22a28 100644
+--- a/libwifi_hal/Android.bp
++++ b/libwifi_hal/Android.bp
+@@ -230,9 +230,4 @@ cc_library_shared {
+         "hal_tool.cpp",
+     ],
+     whole_static_libs: ["libwifi-hal-common"],
+-    // b/242259479 remove this
+-    sanitize: {
+-        cfi: true,
+-        integer_overflow: true,
+-    },
+ }
