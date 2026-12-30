@@ -89,7 +89,7 @@ int _ZNK7android16SensorEventQueue12enableSensorEPKNS_6SensorE(void *queue, cons
 int _ZNK7android16SensorEventQueue13disableSensorEPKNS_6SensorE(void *queue, const void *sensor);
 
 //status_t SensorEventQueue::setEventRate(Sensor const*, nsecs_t) const
-int _ZNK7android16SensorEventQueue12setEventRateEPKNS_6Sensorex(void *queue, const void *sensor, long long rate);
+int _ZNK7android16SensorEventQueue12setEventRateEPKNS_6SensorEx(void *queue, const void *sensor, long long rate);
 
 //int SensorEventQueue::getFd() const
 int _ZNK7android16SensorEventQueue5getFdEv(void *queue);
@@ -250,7 +250,7 @@ int _ZNK7android16SensorEventQueue13disableSensorEPKNS_6SensorE(void *queue, con
     return 0; /* NO_ERROR */
 }
 
-int _ZNK7android16SensorEventQueue12setEventRateEPKNS_6Sensorex(void *queue, const void *sensor, long long rate)
+int _ZNK7android16SensorEventQueue12setEventRateEPKNS_6SensorEx(void *queue, const void *sensor, long long rate)
 {
     (void)queue; (void)sensor; (void)rate;
     return 0; /* NO_ERROR */
