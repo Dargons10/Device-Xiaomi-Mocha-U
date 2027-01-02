@@ -1,0 +1,231 @@
+From 6a6db02dccfa4de326519e5585b536b9d25ee15d Mon Sep 17 00:00:00 2001
+From: Dargons10 <jdamr2p@gmail.com>
+Date: Sat, 2 Jan 2027 17:51:08 +0100
+Subject: [PATCH] wifi: hal: unregister commands when their last reference dies
+
+Change-Id: Id9202d907bb9dec5282bebfa303ef14c0ccca324
+---
+ bcmdhd/wifi_hal/common.cpp     |  3 ++
+ bcmdhd/wifi_hal/cpp_bindings.h | 16 +++++++++++
+ bcmdhd/wifi_hal/wifi_hal.cpp   | 50 ++++++++++++++++++++++++++++++----
+ 3 files changed, 64 insertions(+), 5 deletions(-)
+
+diff --git a/bcmdhd/wifi_hal/common.cpp b/bcmdhd/wifi_hal/common.cpp
+index 7f164ab..24b6885 100755
+--- a/bcmdhd/wifi_hal/common.cpp
++++ b/bcmdhd/wifi_hal/common.cpp
+@@ -205,6 +205,7 @@ wifi_error wifi_register_cmd(wifi_handle handle, int id, WifiCommand *cmd)
+         info->cmd[info->num_cmd].id   = id;
+         info->cmd[info->num_cmd].cmd  = cmd;
+         ALOGV("Successfully added command %d: %p at %d", id, cmd, info->num_cmd);
++        cmd->setRegistered(true);
+         info->num_cmd++;
+         result = WIFI_SUCCESS;
+     } else {
+@@ -226,6 +227,7 @@ WifiCommand *wifi_unregister_cmd(wifi_handle handle, int id)
+     for (int i = 0; i < info->num_cmd; i++) {
+         if (info->cmd[i].id == id) {
+             cmd = info->cmd[i].cmd;
++            cmd->setRegistered(false);
+             memmove(&info->cmd[i], &info->cmd[i+1], (info->num_cmd - i - 1) * sizeof(cmd_info));
+             info->num_cmd--;
+             ALOGV("Successfully removed command %d: %p from %d", id, cmd, i);
+@@ -263,6 +265,7 @@ void wifi_unregister_cmd(wifi_handle handle, WifiCommand *cmd)
+     for (int i = 0; i < info->num_cmd; i++) {
+         if (info->cmd[i].cmd == cmd) {
+             int id = info->cmd[i].id;
++            cmd->setRegistered(false);
+             memmove(&info->cmd[i], &info->cmd[i+1], (info->num_cmd - i - 1) * sizeof(cmd_info));
+             info->num_cmd--;
+             ALOGV("Successfully removed command %d: %p from %d", id, cmd, i);
+diff --git a/bcmdhd/wifi_hal/cpp_bindings.h b/bcmdhd/wifi_hal/cpp_bindings.h
+index 69b699c..805da35 100755
+--- a/bcmdhd/wifi_hal/cpp_bindings.h
++++ b/bcmdhd/wifi_hal/cpp_bindings.h
+@@ -246,12 +246,14 @@ protected:
+     wifi_request_id mId;
+     interface_info *mIfaceInfo;
+     int mRefs;
++    bool mRegistered;
+ public:
+     WifiCommand(const char *type, wifi_handle handle, wifi_request_id id)
+             : mType(type), mMsg(getHalInfo(handle)->nl80211_family_id), mId(id), mRefs(1)
+     {
+         mIfaceInfo = NULL;
+         mInfo = getHalInfo(handle);
++        mRegistered = false;
+         // ALOGD("WifiCommand %p created, mInfo = %p, mIfaceInfo = %p", this, mInfo, mIfaceInfo);
+     }
+ 
+@@ -261,10 +263,20 @@ public:
+     {
+         mIfaceInfo = getIfaceInfo(iface);
+         mInfo = getHalInfo(iface);
++        mRegistered = false;
+         // ALOGD("WifiCommand %p created, mInfo = %p, mIfaceInfo = %p", this, mInfo, mIfaceInfo);
+     }
+ 
+     virtual ~WifiCommand() {
++        // El registro de comandos (info->cmd[]) no sabia que este objeto habia
++        // dejado de existir: wifi_cleanup() lo recorría llamando a
++        // cancel()/getType() sobre punteros ya liberados (SIGSEGV con
++        // fault addr de texto ASCII). Desregistrar aqui, en el ultimo punto
++        // donde el puntero es valido, cierra la clase de fallo. Sin mutex: el
++        // registro se muta sin candado hoy, y tomar cb_lock aqui deadlockearia
++        // cuando la ultima referencia se suelta poseyendo cb_lock.
++        if (mInfo && mRegistered)
++            wifi_unregister_cmd(getWifiHandle(mInfo), this);
+         // ALOGD("WifiCommand %p destroyed", this);
+     }
+ 
+@@ -276,6 +288,10 @@ public:
+         return mType;
+     }
+ 
++    void setRegistered(bool value) {
++        mRegistered = value;
++    }
++
+     virtual void addRef() {
+         int refs = __sync_add_and_fetch(&mRefs, 1);
+         ALOGV("addRef: WifiCommand %p has %d references", this, refs);
+diff --git a/bcmdhd/wifi_hal/wifi_hal.cpp b/bcmdhd/wifi_hal/wifi_hal.cpp
+index af9b06c..6f4974b 100644
+--- a/bcmdhd/wifi_hal/wifi_hal.cpp
++++ b/bcmdhd/wifi_hal/wifi_hal.cpp
+@@ -421,6 +421,7 @@ wifi_error wifi_pre_initialize(void)
+     if (socketpair(AF_UNIX, SOCK_STREAM, 0, halInfo->cleanup_socks) == -1) {
+         ALOGE("Could not create cleanup sockets");
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -428,6 +429,7 @@ wifi_error wifi_pre_initialize(void)
+     if (cmd_sock == NULL) {
+         ALOGE("Could not create handle");
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -443,6 +445,7 @@ wifi_error wifi_pre_initialize(void)
+         ALOGE("Could not create handle");
+         nl_socket_free(cmd_sock);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -460,6 +463,7 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(cmd_sock);
+         nl_socket_free(event_sock);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -486,6 +490,7 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(cmd_sock);
+         nl_socket_free(event_sock);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -500,6 +505,7 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(event_sock);
+         pthread_mutex_destroy(&halInfo->cb_lock);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_NOT_AVAILABLE;
+     }
+ 
+@@ -512,6 +518,7 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(event_sock);
+         pthread_mutex_destroy(&halInfo->cb_lock);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_NOT_AVAILABLE;
+     }
+ 
+@@ -635,9 +642,19 @@ static void internal_cleaned_up_handler(wifi_handle handle)
+         free(info->interfaces);
+     }
+ 
++    // Los comandos que aun vivan al desmontar hal_info dejan de estar
++    // registrados: si no, su destructor intentaria quitar una entrada de una
++    // info que acabamos de liberar. Se desmarcan antes del free.
++    for (int i = 0; i < info->num_cmd; i++) {
++        if (info->cmd[i].cmd)
++            info->cmd[i].cmd->setRegistered(false);
++    }
++    info->num_cmd = 0;
++
+     DestroyResponseLock();
+     pthread_mutex_destroy(&info->cb_lock);
+     free(info);
++    halInfo = NULL;
+ 
+     ALOGI("Internal cleanup completed");
+ }
+@@ -656,6 +673,16 @@ void wifi_cleanup(wifi_handle handle, wifi_cleaned_up_handler cleaned_up_handler
+     }
+ 
+     hal_info *info = getHalInfo(handle);
++    if (!info || info != halInfo) {
++        // Null handle, or a stale handle from a previous (already freed)
++        // initialization. Operating on it would be a use-after-free and
++        // crash the service. Bail out and still signal completion.
++        // Re-port A14: el parametro se llama cleaned_up_handler (en 20.0 era
++        // handler); la llamada real al handler sigue mas abajo en la funcion.
++        ALOGE("wifi_cleanup: null/stale hal_info, ignoring");
++        if (cleaned_up_handler) cleaned_up_handler(handle);
++        return;
++    }
+     wifi_error result;
+ 
+     int numIfaceHandles = 0;
+@@ -707,11 +734,20 @@ void wifi_cleanup(wifi_handle handle, wifi_cleaned_up_handler cleaned_up_handler
+         cmd_info *cmdi = &(info->cmd[bad_commands]);
+         WifiCommand *cmd = cmdi->cmd;
+         if (cmd != NULL) {
+-            ALOGI("Cancelling command %p:%s", cmd, cmd->getType());
++            // A command may have been freed by a concurrent response on the
++            // event loop thread; its vtable pointer is then NULL. Calling
++            // cancel() on it would SIGSEGV (wifi_cleanup+550 crash).
++            if (*(void **)cmd == NULL) {
++                ALOGE("Skipping freed command %p at index %d", cmd, bad_commands);
++                info->cmd[bad_commands].cmd = NULL;
++                bad_commands++;
++                continue;
++            }
++            ALOGI("Cancelling command %p at index %d", cmd, bad_commands);
+             pthread_mutex_unlock(&info->cb_lock);
+             cmd->cancel();
+             if (num_cmd == info->num_cmd) {
+-                ALOGI("Cancelling command %p:%s did not work", cmd, (cmd ? cmd->getType(): ""));
++                ALOGI("Cancelling command %p at index %d did not work", cmd, bad_commands);
+                 bad_commands++;
+             }
+             /* release reference added when command is saved */
+@@ -741,9 +777,13 @@ void wifi_cleanup(wifi_handle handle, wifi_cleaned_up_handler cleaned_up_handler
+         ALOGI("cleaned up handler is null");
+     }
+ 
+-    if (TEMP_FAILURE_RETRY(write(info->cleanup_socks[0], "Exit", 4)) < 1) {
+-        // As a fallback set the cleanup flag to TRUE
+-        ALOGE("could not write to the cleanup socket");
++    if (info->cleanup_socks[0] >= 0) {
++        if (TEMP_FAILURE_RETRY(write(info->cleanup_socks[0], "Exit", 4)) < 1) {
++            // As a fallback set the cleanup flag to TRUE
++            ALOGE("could not write to the cleanup socket");
++        }
++    } else {
++        ALOGE("cleanup socket not valid, skipping event loop termination signal");
+     }
+     ALOGE("wifi_clean_up done");
+ }
+-- 
+2.47.3
+
