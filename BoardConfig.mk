@@ -196,6 +196,11 @@ EXTENDED_FONT_FOOTPRINT := true
 # =="permissive" => SelinuxSetEnforcement permissive). El propio device-tree ya lo anticipa:
 # sepolicy/mocha/mocha_glprobe.te:15 'el sistema arranca con androidboot.selinux=permissive'.
 # Endurecer (allow rules) se hara CUANDO el sistema arranque (mismo plan que rndis_ip.te).
+# [mocha 2026-01-01] NO anadir ramoops.* por cmdline: el plataforma Tegra ya
+# registra una region ramoops de 2 MB en 0xc7a00000 (dmesg: "ramoops: attached
+# 0x200000@0xc7a00000" a los 0,088 s) y fs/pstore/ram.c rechaza una segunda
+# registracion (`if (cxt->max_dump_cnt) goto fail_out`).  Por eso el backend
+# pstore/console-ramoops ya funciona sin parameters extras.
 BOARD_KERNEL_CMDLINE := vpr_resize vmalloc=400M otg_wakelock.enabled=1 mocha_k76b=1 panic=10 androidboot.selinux=permissive
 BOARD_KERNEL_BASE := 0x10000000
 BOARD_RAMDISK_OFFSET := 0x02000000
